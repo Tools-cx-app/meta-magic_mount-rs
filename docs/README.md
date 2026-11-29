@@ -1,37 +1,58 @@
 <div align="center">
 
-![An implementation of a metamodule](./mmrs.svg)
+<img src="./mmrs.svg" width="160" height="210" alt="Magic Mount Metamodule">
 
-# Magic Mount Metamodule
+# **Magic Mount Metamodule**
 
+### 为 KernelSU / APatch 提供 Systemless 挂载
+
+[![English][readme-en-badge]](README_en.md)
+[![Русский][readme-ru-badge]](README_ru.md)
+[![Stars][stars-badge]][repo-url]
+[![CI Build][ci-badge]][ci-url]
+[![Release][release-badge]][release-url]
+[![Downloads][download-badge]][release-url]
 [![Telegram][telegram-badge]][telegram-url]
-
-[![Version][version-badge]][version-url]
-[![GitHub Downloads][download-badge]][download-url]
-
-
-[English](README_en.md) [Русский](README_ru.md)
 
 </div>
 
-[telegram-badge]: https://img.shields.io/badge/Group-blue?style=for-the-badge&logo=telegram&label=Telegram
+[readme-en-badge]: https://img.shields.io/badge/README-English-blue?style=for-the-badge&logo=readme
+[readme-ru-badge]: https://img.shields.io/badge/README-Русский-blue?style=for-the-badge&logo=readme
+[stars-badge]: https://img.shields.io/github/stars/Tools-cx-app/meta-magic_mount-rs?style=for-the-badge&logo=github
+[repo-url]: https://github.com/Tools-cx-app/meta-magic_mount-rs
+[ci-badge]: https://img.shields.io/github/actions/workflow/status/Tools-cx-app/meta-magic_mount-rs/ci.yml?style=for-the-badge&label=CI%20Build&logo=githubactions
+[ci-url]: https://github.com/Tools-cx-app/meta-magic_mount-rs/actions/workflows/ci.yml
+[release-badge]: https://img.shields.io/github/v/release/Tools-cx-app/meta-magic_mount-rs?style=for-the-badge&logo=rust
+[release-url]: https://github.com/Tools-cx-app/meta-magic_mount-rs/releases/latest
+[download-badge]: https://img.shields.io/github/downloads/Tools-cx-app/meta-magic_mount-rs/total?style=for-the-badge
+[telegram-badge]: https://img.shields.io/badge/Telegram-Group-blue?style=for-the-badge&logo=telegram
 [telegram-url]: https://t.me/mmrs_ci
-[version-badge]: https://img.shields.io/github/v/release/Tools-cx-app/meta-magic_mount-rs?logo=github
-[version-url]: https://github.com/Tools-cx-app/meta-magic_mount-rs/releases/latest
-[download-badge]: https://img.shields.io/github/downloads/Tools-cx-app/meta-magic_mount-rs/total?logo=github&logoColor=green
-[download-url]: https://github.com/Tools-cx-app/meta-magic_mount-rs/releases/
 
-为 KernelSU/APatch 提供 Systemless 修改功能。
+## **简介**
 
-作者由于学业原因，更新会放缓
+Magic Mount Metamodule（mmrs）是使用 Rust 实现的 Magic Mount 元模块。它将已启用模块中的文件合并到系统挂载视图，通过 tmpfs 和 bind mount 提供 Systemless 修改，不直接改写系统分区。
 
----
+- **模块挂载**：合并模块的 `system/` 内容，并根据设备布局处理 `vendor`、`system_ext`、`product` 和 `odm`。
+- **自定义分区**：使用 `partitions` 扩展传统目录布局，使用 `extra_mount` 挂载模块顶层的分区目录。
+- **目录规则**：通过 `.replace` 替换目录，通过 `.remove` 隐藏目录。
+- **Lua 扩展**：在 Magic Mount 前后排队执行 bind mount，或为指定模块设置跳过、排除、替换和隐藏规则。
+- **WebUI**：提供 MiuiX 与 MD3 两种主题，可查看模块挂载状态、编辑配置并保存。
 
-## 配置
+## **安装与使用**
 
-配置文件路径：
+1. 在支持元模块的 KernelSU / APatch 环境中，从 [Releases][release-url] 下载对应架构的 ZIP，或选择 `universal` 包。
+2. 在 Root 管理器中安装 ZIP，重启设备。
+3. 打开模块 WebUI，在配置页调整选项，保存后重启生效。
 
-`/data/adb/magic_mount/config.toml`
+安装器支持 `arm64`、`arm`、`x64` 和 `riscv64` 架构标识，不支持 Magisk。实际挂载需要 Android Root 环境。
+
+配置保存在 `/data/adb/magic_mount/config.toml`。更新安装会保留已有配置；卸载元模块会删除整个 `/data/adb/magic_mount/`，包括配置和 Lua 脚本。
+
+## **自定义配置**
+
+推荐通过 WebUI 配置页修改，也可以直接编辑 TOML 文件。MiuiX 与 MD3 均支持添加和删除 `partitions`、`extra_mount` 条目；分区是否满足文件系统条件由后端检查。
+
+### **配置示例**
 
 ```toml
 mountsource = "KSU"
@@ -40,36 +61,86 @@ partitions = []
 extra_mount = []
 ```
 
-| 字段 | 说明 |
-| ------------- | -------------- |
-| mountsource | Systemless 挂载来源标识。默认值 "KSU" 与 KernelSU 行为保持一致。 |
-| umount | 是否尝试卸载（依赖 KernelSU umount ）。 |
-| partitions | 指定需要进行 Systemless 操作的特定分区列表，例如 "mi_ext","my_stock" 等。 |
+这是 KernelSU 的默认安装配置。APatch 首次安装时使用 `mountsource = "APatch"`，其余字段相同。
 
-`extra_mount` 默认 `[]`。例如 `extra_mount = ["my_product"]` 将 `<模块>/my_product/` 内容合并挂载到 `/my_product/`，不从 `<模块>/system/my_product/` 读取。要求目标目录已存在，且 `/system/my_product` 完全没有目录项（包括悬空符号链接）。只填写单级分区名，不填写路径；无效条目记录日志并跳过。没有 `system/` 的模块也受支持，仍遵循 `disable`、`remove` 和 `skip_mount` 标记。编辑配置后重启生效。
+### **参数说明**
 
-也可通过 WEBUI 配置页修改（推荐）；MiuiX 和 MD3 均提供“额外挂载分区（模块顶层）”编辑控件，支持添加和删除 `extra_mount` 分区名。保存后重启生效。
+| 参数          | 类型       | 默认值               | 说明                                                                       |
+| ------------- | ---------- | -------------------- | -------------------------------------------------------------------------- |
+| `mountsource` | 字符串     | `"KSU"` / `"APatch"` | 挂载来源标识；首次安装时按 Root 平台选择。                                 |
+| `umount`      | 布尔值     | `false`              | 向 KernelSU 注册需要尝试卸载的挂载路径，依赖对应内核接口；不代表立即卸载。 |
+| `partitions`  | 字符串数组 | `[]`                 | 额外处理 `<模块>/system/<分区>/`，将内容挂载到已存在的 `/<分区>/`。        |
+| `extra_mount` | 字符串数组 | `[]`                 | 读取 `<模块>/<分区>/`，将内容合并挂载到已存在的 `/<分区>/`。               |
 
----
-## 目录标记
+`vendor`、`system_ext`、`product`、`odm` 已有内置处理逻辑，不需要重复填写到 `partitions`。其中前三者要求对应 `/system/<分区>` 为符号链接，`odm` 不要求。
 
-在模块对应目录中创建空标记文件，重启后生效：
+`tmpfsdir` 已不是配置项，当前实现使用 `/debug_ramdisk` 作为临时 tmpfs 挂载点。`moduledir` 与 `disable_umount` 是命令行 JSON 接口中的字段，不是 TOML 配置项。
 
-- `.replace`：用模块目录内容替换目标目录，不保留原有内容。
-- `.remove`：隐藏整个目标目录及其内容，例如 `<模块>/system/app/Foo/.remove` 隐藏 `/system/app/Foo`。仅对目录节点生效，不支持对普通文件或符号链接添加此属性；原始文件不会被删除。
+### **`partitions` 与 `extra_mount`**
 
-`.remove` 优先于同目录的 `.replace`，该目录内的模块内容不会挂载。两种标记文件本身均不挂载，`extra_mount` 下的目录采用相同用法。模块根目录的 `remove`（无点号）仍表示移除模块，与 `.remove` 不同。
+例如，传统布局的模块将文件放在 `system/mi_ext/`，而额外挂载目录放在顶层 `my_product/`：
 
+```text
+example_module/
+├── module.prop
+├── system/
+│   ├── etc/example.conf          → /system/etc/example.conf
+│   └── mi_ext/etc/example.xml    → /mi_ext/etc/example.xml
+└── my_product/
+    └── etc/example.xml           → /my_product/etc/example.xml
+```
 
-## 自定义 Lua 钩子
+对应配置为：
 
-将 Lua 5.5 脚本放入 `/data/adb/magic_mount/lua/`，重启生效。只加载该目录直接子级的普通 `.lua` 文件，按文件名升序，不加载符号链接或子目录。目录不存在表示没有脚本，每个脚本有独立的 Lua VM。
+```toml
+mountsource = "KSU"
+umount = false
+partitions = ["mi_ext"]
+extra_mount = ["my_product"]
+```
 
-文件头必须声明 `API = 1` 或 `API = 2`；API 2 随后声明 `MODULE = "模块 ID"`。每个字面量声明独占一行，允许前导空行、Lua 注释和单双引号。API 和 MODULE 运行时只读。旧 `bind` 改为 `bind_mount`；旧 `modules[id].skip` 改为 API 2 的 `skip()`。旧 custom/custom.lua 不再读取，WebUI 不编辑脚本。
+`extra_mount` 条目需要满足以下条件：
 
-API 1 仅提供挂载函数 `bind_mount(source, target)`，在可选的 `before()/after()` 中调用：
+- 仅填写单级名称，不是路径；不能为空、`.`、`..` 或 `system`，不能包含 `/` 或 NUL。
+- 根目录下的目标（如 `/my_product`）必须是已存在的目录。
+- `/system/<名称>` 必须完全没有目录项，包括悬空符号链接。
 
-~~~lua
+重复名称只处理一次；无效或不满足条件的条目会记录日志并跳过。仅包含顶层 `extra_mount` 内容、没有 `system/` 的模块也可以挂载。
+
+## **模块与目录规则**
+
+### **模块标记**
+
+模块根目录中的 `disable`、`remove`、`skip_mount` 会阻止该模块的挂载内容扫描，也不会为它执行 Lua API 2 的 `load()`。安装脚本 `metainstall.sh` 中 `BLOCKLIST` 列出的模块也会跳过挂载。
+
+普通挂载冲突按 `module.prop` 中的模块 ID 升序处理，同一路径优先保留先合并的贡献；匹配规则不依赖模块目录名。
+
+### **目录标记**
+
+在模块对应目录中创建空标记文件，重启生效：
+
+| 标记       | 效果                                                     | 示例                      |
+| ---------- | -------------------------------------------------------- | ------------------------- |
+| `.replace` | 用模块目录内容替换目标目录，不保留系统原目录内容。       | `system/app/Foo/.replace` |
+| `.remove`  | 在挂载视图中隐藏整个目标目录及其内容，不删除磁盘原文件。 | `system/app/Foo/.remove`  |
+
+同目录下 `.remove` 优先于 `.replace`，该目录中的模块内容不会挂载。标记文件本身不会挂载，`extra_mount` 下的目录也支持这些标记。目录上的 `trusted.overlay.opaque=y` 扩展属性也表示替换。
+
+`.remove` 仅适用于目录节点；隐藏普通文件或符号链接请使用 Lua `remove()`。模块根目录的 `remove`（无点号）表示移除模块，与目录中的 `.remove` 含义不同。
+
+## **Lua 扩展**
+
+### **脚本位置与声明**
+
+将 Lua 5.5 脚本放入 `/data/adb/magic_mount/lua/`，重启生效。只加载该目录直接子级的普通 `.lua` 文件，按文件名升序执行，不加载符号链接或子目录。目录不存在时不加载脚本，每个脚本使用独立的 Lua VM。
+
+文件头必须声明 `API = 1` 或 `API = 2`；API 2 随后声明 `MODULE = "模块 ID"`。每个字面量声明独占一行，允许前导空白、Lua 注释，以及字符串的单双引号。运行时 `API`、`MODULE` 只读。
+
+### **API 1：挂载前后钩子**
+
+可选的无参数 `before()`、`after()` 回调内提供 `bind_mount(source, target)`：
+
+```lua
 API = 1
 
 function before()
@@ -79,18 +150,24 @@ end
 function after()
     bind_mount("/data/local/tmp/hosts", "/system/etc/hosts")
 end
-~~~
+```
 
-全部 before 按文件名顺序排队。模块规则和挂载树准备成功后，在 Magic Mount 之前执行这些 bind；目标可能被后续 Magic Mount 覆盖。全部 after 仅在 Magic Mount 成功后运行，所有 after 成功才执行其 bind。目标必须是绝对路径，路径不能为空、包含控制字符或 `..` 分量。bind 保持只读；目标不存在时，从最近存在的非根祖先创建临时镜像。
+请先准备好示例中的源文件。源不存在时会记录日志并跳过对应 bind。目标必须是绝对路径；路径不能为空、包含控制字符或 `..` 分量。bind 挂载为只读；目标不存在时，从最近存在的非根祖先创建临时镜像，不允许为此镜像整个根目录。
 
-API 2 根据 module.prop 的 ID 匹配 MODULE，不假设目录名等于 ID。扫描模块挂载内容前，按模块 ID 查找匹配的脚本并调用无参数 `load()`，同一模块的脚本按文件名执行。未安装或带 disable、remove、skip_mount 标记的模块不执行 load。仅在 API 2 的 load 内提供：
+执行顺序为：
 
-- `skip()`：跳过整个模块的挂载内容扫描与挂载，取消该模块全部规则，忽略后续规则，并停止同模块后续脚本。无参数且幂等；用 `return` 提前结束当前 Lua 回调。不创建 skip_mount 文件。
-- `block(path)`：仅排除当前模块提供的文件或目录，保留系统原内容和其他模块贡献。
-- `replace(source, target)`：源是绝对路径的普通文件或目录，目标是模块相对路径。目录整体替换，源不能是符号链接或特殊设备，同路径最后一次声明生效。
-- `remove(path)`：在最终挂载视图中隐藏文件、符号链接或目录，包括其他模块同路径贡献，不删除磁盘原内容。不支持移除分区根目录。
+1. 按文件名调用全部 `before()`，收集 bind 队列。
+2. 执行模块规则，准备挂载树并写入启动快照。
+3. 准备 tmpfs，执行 before bind，再执行 Magic Mount。
+4. Magic Mount 成功后，按文件名调用全部 `after()`；所有回调成功后才执行 after bind。
 
-~~~lua
+before bind 的目标可能被后续 Magic Mount 覆盖。脚本加载、before、模块规则或挂载树准备错误会在挂载前终止。after 回调错误会取消该阶段的 bind 队列，不回滚已经完成的 Magic Mount；实际 bind 执行中途失败也不保证回滚整批操作。
+
+### **API 2：指定模块的规则**
+
+`MODULE` 匹配 `module.prop` 中的 ID。扫描该模块挂载内容前，调用必需的无参数 Lua 函数 `load()`；同一模块的脚本按文件名执行。未安装或被模块标记、`BLOCKLIST` 排除的模块不执行 `load()`。
+
+```lua
 API = 2
 MODULE = "example_module"
 
@@ -99,63 +176,158 @@ function load()
     replace("/data/local/tmp/hosts", "system/etc/hosts")
     remove("system/app/Example")
 end
-~~~
-
-跳过整个模块时，将 load 的函数体改为 `skip(); return`。相对路径以模块根目录为基准，包含 `system/` 或已配置的 extra_mount 分区名，例如 `my_product/etc/example.xml`。拒绝绝对目标、空路径、控制字符及 `..`。skip 优先于全部规则，其余优先级为 remove > block > replace，父级 block/remove 支配后代。没有 system/ 的模块也能通过规则贡献挂载。模块按 ID 排序，普通冲突保留先到贡献；block/replace 在本模块合并前生效，remove 在最终树生效。
-
-`moduledir` 是模块根目录（/data/adb/modules）。Lua 提供基础库及 table/string/math/utf8，不提供 os/io/package/debug、文件加载器、rawset 和 setmetatable。加载、before、load 或挂载树准备错误会在挂载前终止；after 错误取消该阶段 bind，不回滚已完成的 Magic Mount。可信本地脚本没有时间或内存配额。
-
-modules 命令和 WebUI 按模块 ID 从启动快照恢复 is_mounted、mode 和 rules；查询不执行脚本。skip 模块保留在列表中并显示未挂载，只影响本次启动。快照描述启动计划，不是逐文件挂载成功审计。
-
-## 开发
-
-依赖：
-
-* Rust nightly toolchain
-
-* Android NDK
-
-* cargo-ndk
-
-* Node.js / npm
-
-* `pnpm` and `vite` as dependency and frontend for webui
-
-环境变量：
-```shell
-export ANDROID_NDK_HOME=<path/to/ndk>
-export ANDROID_NDK_ROOT=$ANDROID_NDK_HOME
-
 ```
 
-构建：
-```shell
-cargo xtask build
+以下函数仅在 `load()` 回调内可用：
+
+| 函数                      | 行为                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `skip()`                  | 跳过整个模块的挂载扫描与挂载，清空其全部规则，忽略后续规则，并停止同模块后续脚本。无参数、可重复调用，不创建 `skip_mount` 文件。 |
+| `block(path)`             | 仅排除当前模块在该文件或目录路径的贡献，保留系统原内容和其他模块贡献。                                                           |
+| `replace(source, target)` | 用绝对路径的普通文件或目录替换模块相对目标；目录整体替换。同一目标最后一次声明生效，源不能是符号链接或特殊设备。                 |
+| `remove(path)`            | 在最终挂载视图中隐藏文件、符号链接或目录，包括其他模块的同路径贡献，不删除磁盘原内容；不能移除分区根目录。                       |
+
+路径以模块根目录为基准，必须从 `system` 或有效的 `extra_mount` 分区开始。例如 `my_product/etc/example.xml`；传统分区仍写作 `system/mi_ext/etc/example.xml`。拒绝绝对目标、空路径、控制字符及 `..` 分量。没有 `system/` 的模块也可以通过规则贡献挂载。
+
+`skip()` 优先于全部规则；其他规则优先级为 `remove > block > replace`，父级 `block` / `remove` 覆盖后代。`block`、`replace` 在当前模块合并前应用，`remove` 在最终树应用。`replace` 不改变不同模块之间普通冲突的先到优先策略。
+
+如果需要跳过整个模块，可将 `load()` 改为：
+
+```lua
+function load()
+    skip()
+    return
+end
 ```
 
-Android lint 与最低支持的 API 26 对齐：
-`cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a clippy -- -D warnings`。
+`skip()` 不会主动结束当前 Lua 回调，用 `return` 提前退出。它仅影响本次启动，模块仍保留在查询列表中，状态为未挂载。
 
-构建产物将位于：
+### **运行环境与迁移**
 
-* output/magic_mount_rs-*.zip
+全局变量 `moduledir` 指向模块根目录 `/data/adb/modules`，不是当前脚本对应模块的目录。Lua 提供基础库以及 `table`、`string`、`math`、`utf8`，不提供 `os`、`io`、`package`、`debug`、文件加载器、`rawset` 和 `setmetatable`。本地脚本没有执行时间或内存配额。
 
-## 致谢
+旧版脚本请将 `bind` 改为 API 1 的 `bind_mount`，将 `modules[id].skip` 改为 API 2 的 `skip()`。旧 `custom/custom.lua` 不再读取。WebUI 不提供 Lua 脚本编辑器。
 
-* [5ec1cff/KernelSU](https://github.com/5ec1cff/KernelSU/blob/52f1f575ce2bd0ca46ebf644fd00a838af9f344e/userspace/ksud/src/magic_mount.rs) — Magic Mount 原始实现
-* [YuzakiKokuban](https://github.com/YuzakiKokuban) — WebUI 改进
-* [shadow3aaa/fas-rs](https://github.com/shadow3aaa/fas-rs) — 配置与 Lua 扩展的模块结构参考
+## **命令行接口**
 
-## 许可证
+安装后的入口为 `/data/adb/modules/magic_mount_rs/meta-mm`。在 Android Root Shell 中调用，例如：
 
-[GPL-v3 许可证](http://www.gnu.org/licenses/gpl.html)
+```sh
+/data/adb/modules/magic_mount_rs/meta-mm show-config
+/data/adb/modules/magic_mount_rs/meta-mm modules
+/data/adb/modules/magic_mount_rs/meta-mm version
+```
 
-## Star History
+| 命令                        | 说明                                                                             |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `show-config`               | 以 JSON 输出配置，以及兼容字段。                                                 |
+| `save-config --payload HEX` | 保存以 UTF-8 JSON 编码后再转十六进制的配置，支持部分字段更新。                   |
+| `gen-config`                | 用程序默认值覆盖配置：`KSU`、`false`、两个空数组；不会按平台选择 APatch 默认值。 |
+| `modules`                   | 扫描当前模块身份，按 ID 合并启动快照中的挂载状态、模式和规则，输出 JSON。        |
+| `version`                   | 以 JSON 输出版本。                                                               |
+| `emulated-soft-reboot`      | 为模拟软重启卸载已记录的挂载，供生命周期脚本调用。                               |
+| 无子命令                    | 执行完整挂载流程，由元模块启动脚本调用。                                         |
+
+`show-config` 的 `moduledir` 固定为 `/data/adb/modules`，`disable_umount` 是 `umount` 的反值；保存时同时提供两者则以 `umount` 为准。这些命令会先初始化运行环境并读取配置，`modules` 还需要有效的 `/data/adb/magic_mount/scan.ret`。
+
+## **编译与开发**
+
+### **环境准备**
+
+- Rust nightly，以及 `rust-src`、`rustc-codegen-cranelift-preview`、`rustfmt` 和 `clippy` 组件。
+- Android NDK r29 与 `cargo-ndk`。
+- Node.js >= 24，pnpm 版本使用 [webui/package.json](../webui/package.json) 中的 `packageManager` 固定值。
+
+以下示例使用 Linux；RISC-V 构建路径目前固定使用 NDK 的 `linux-x86_64` 工具链目录。
+
+```sh
+git clone https://github.com/Tools-cx-app/meta-magic_mount-rs.git
+cd meta-magic_mount-rs
+
+rustup toolchain install nightly --component rust-src --component rustc-codegen-cranelift-preview --component rustfmt --component clippy
+rustup target add --toolchain nightly aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
+
+export ANDROID_NDK_HOME=/path/to/android-ndk-r29
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+
+cd webui
+pnpm install --frozen-lockfile
+cd ..
+
+cargo xtask build -t arm64
+```
+
+### **构建目标与产物**
+
+| `-t` 参数       | 包含架构      | 当前构建 API                      |
+| --------------- | ------------- | --------------------------------- |
+| `arm64`（默认） | `arm64-v8a`   | 30                                |
+| `armv7`         | `armeabi-v7a` | 26                                |
+| `x86-64`        | `x86_64`      | 30                                |
+| `riscv64`       | `riscv64`     | 35                                |
+| `universal`     | 上述全部架构  | ARM / x86 使用 26，RISC-V 使用 35 |
+
+构建命令会先编译 WebUI，再编译二进制并打包。产物位于 `output/magic_mount_rs-<版本>-<Git 提交数>-<架构>.zip`，其中 x86 包名使用 `x86_64`。查看任务帮助使用 `cargo xtask -- --help`。
+
+### **检查命令**
+
+在仓库根目录运行：
+
+```sh
+cargo test
+cargo fmt --all -- --check
+cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a clippy -- -D warnings
+```
+
+在 `webui/` 中运行：
+
+```sh
+pnpm run lint
+pnpm run typecheck
+pnpm run build
+```
+
+仅调试前端可用 `pnpm run dev`，开发模式使用模拟 API。独立前端构建默认将模块 ID 设为 `test`，安装包应通过 `cargo xtask build` 构建，以注入正确 ID。
+
+Cargo 构建会生成 `module/module.prop`，前端构建直接写入 `module/webroot/`；这些文件及 `module/bin/`、`output/`、`target/` 都是生成产物，不应手工编辑或提交。主机测试不能验证实际 tmpfs、bind 或 move mount，挂载行为需要在 Android Root 设备上验证。
+
+## **常见问题**
+
+### **保存配置后为什么没有立即生效？**
+
+挂载在启动阶段执行。修改配置、目录标记或 Lua 脚本后，需要重启设备。
+
+### **`extra_mount` 保存成功却没有挂载？**
+
+确认内容位于模块顶层，目标目录已存在，且 `/system/<名称>` 不存在任何目录项；再检查模块的排除标记。无效或不满足条件的条目会跳过，可在 Android 日志中查看原因：
+
+```sh
+logcat -d -s MagicMount
+```
+
+### **WebUI 的模块状态能证明每个文件都挂载成功吗？**
+
+不能。`modules` 和 WebUI 查询不会执行 Lua，而是将当前模块身份与 `/data/adb/magic_mount/scan.ret` 按 ID 合并。快照在实际挂载前写入，描述启动计划；刚安装的模块在新快照中出现前显示为未挂载。快照缺失或损坏时，查询会失败。
+
+提交问题时，请附上设备与 Root 平台信息、版本、相关配置、模块布局、Lua 脚本及 `MagicMount` 日志。
+
+## **致谢**
+
+- [5ec1cff/KernelSU](https://github.com/5ec1cff/KernelSU/blob/52f1f575ce2bd0ca46ebf644fd00a838af9f344e/userspace/ksud/src/magic_mount.rs)：Magic Mount 原始实现。
+- [YuzakiKokuban](https://github.com/YuzakiKokuban)：WebUI 改进。
+- [shadow3aaa/fas-rs](https://github.com/shadow3aaa/fas-rs)：配置与 Lua 扩展的模块结构参考，以及本文档的排版参考。
+
+## **许可证**
+
+本项目使用 [GNU GPL v3](../LICENSE) 许可证。
+
+## **Star History**
 
 <a href="https://star-history.dera.page/#Tools-cx-app/meta-magic_mount-rs">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=Tools-cx-app/meta-magic_mount-rs&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=Tools-cx-app/meta-magic_mount-rs" />
-   <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=Tools-cx-app/meta-magic_mount-rs" />
- </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=Tools-cx-app/meta-magic_mount-rs&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=Tools-cx-app/meta-magic_mount-rs" />
+    <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=Tools-cx-app/meta-magic_mount-rs" />
+  </picture>
 </a>
