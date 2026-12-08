@@ -1,0 +1,109 @@
+{
+  "lang": { "display": "Português (Portugal)" },
+  "common": {
+    "appName": "Magic Mount",
+    "saving": "A guardar...",
+    "theme": "Alternar tema",
+    "language": "Idioma",
+    "themeAuto": "Automático (sistema)",
+    "themeLight": "Modo claro",
+    "themeDark": "Modo escuro",
+    "cancel": "Cancelar",
+    "reboot": "Reiniciar",
+    "rebootTitle": "Reiniciar o sistema?",
+    "rebootConfirm": "Tem a certeza de que pretende reiniciar o dispositivo?",
+    "rebootFailed": "Falha ao reiniciar"
+  },
+  "tabs": {
+    "status": "Estado",
+    "config": "Configuração",
+    "modules": "Módulos",
+    "info": "Informações"
+  },
+  "status": {
+    "storageTitle": "Estratégia de backend",
+    "sysInfoTitle": "Detalhes do sistema",
+    "deviceTitle": "Informações do dispositivo",
+    "moduleTitle": "Módulos",
+    "moduleActive": "Módulos ativos",
+    "mountSource": "Origem da montagem",
+    "modelLabel": "Modelo",
+    "androidLabel": "Android",
+    "kernelLabel": "Kernel",
+    "kernel": "Kernel",
+    "selinuxLabel": "SELinux",
+    "selinux": "SELinux",
+    "loadError": "Falha ao carregar o estado do sistema",
+    "refresh": "Atualizar"
+  },
+  "config": {
+    "extraMount": "Montagens de partição de nível superior",
+    "extraMountDesc": "Combina <module>/my_product/ em /my_product/. Indique o nome de uma única partição, não um caminho. O diretório de destino tem de existir e /system/my_product não pode ter nenhuma entrada, incluindo ligações simbólicas quebradas. Guarde e reinicie para aplicar.",
+    "extraMountInvalid": "Indique o nome de uma única partição: caminhos, ., .., system e caracteres NUL não são permitidos.",
+    "title": "Configuração",
+    "umountLabel": "Ativar desmontagem",
+    "umountOff": "Predefinição",
+    "umountOn": "Ativado",
+    "mountSource": "Origem da montagem",
+    "mountSourceDesc": "Namespace global de origem da montagem (ex.: KSU)",
+    "partitions": "Partições adicionais",
+    "partitionsDesc": "Adicionar partições para montar",
+    "autoPlaceholder": "Seleção automática se vazio",
+    "reload": "Recarregar",
+    "save": "Guardar configuração",
+    "reset": "Repor",
+    "apply": "Aplicar",
+    "loadSuccess": "Configuração carregada com sucesso",
+    "loadError": "Falha ao carregar a configuração",
+    "loadDefault": "Configuração predefinida carregada",
+    "saveSuccess": "Configuração guardada",
+    "saveFailed": "Falha ao guardar a configuração",
+    "uiStyle": "Estilo da interface",
+    "styleChanged": "Estilo alterado",
+    "monetTheme": "Ativar Monet"
+  },
+  "modules": {
+    "title": "Módulos ativos",
+    "desc": "Os módulos listados aqui são detetados e geridos pelo Magic Mount.",
+    "scanning": "A verificar...",
+    "reload": "Atualizar",
+    "save": "Guardar alterações",
+    "empty": "Nenhum módulo ativo encontrado",
+    "scanError": "Falha ao verificar os módulos",
+    "saveSuccess": "Guardado",
+    "saveFailed": "Falha ao guardar",
+    "searchPlaceholder": "Pesquisar módulos...",
+    "filterLabel": "Filtrar:",
+    "filterAll": "Todos",
+    "modes": {
+      "overlay": "OverlayFS",
+      "magic": "Magic Mount",
+      "umount": "Desmontar",
+      "short": {
+        "overlay": "Overlay",
+        "magic": "Magic",
+        "ignore": "Ignorar"
+      }
+    },
+    "emptyState": "Nenhum módulo encontrado.",
+    "umountHiddenHint": "Os módulos desmontados estão ocultos.",
+    "toggleError": "Falha ao alternar",
+    "authorLabel": "Autor",
+    "descriptionLabel": "Descrição",
+    "unknownLabel": "Desconhecido",
+    "noDescriptionLabel": "Sem descrição"
+  },
+  "info": {
+    "title": "Sobre",
+    "projectLink": "Repositório",
+    "donate": "Doar",
+    "contributors": "Contribuidores",
+    "loading": "A carregar contribuidores...",
+    "loadFail": "Falha ao carregar (limite de pedidos da API)",
+    "noBio": "Nenhuma biografia disponível"
+  },
+  "content": {
+    "welcome": "Bem-vindo ao",
+    "mmrs": "Magic Mount-rs"
+  }
+}
