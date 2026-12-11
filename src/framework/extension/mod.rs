@@ -40,8 +40,15 @@ impl Extensions {
             });
         }
         if let Some(scripts) = self.module_scripts.get(&module.id) {
+            let mut mountpoints = None;
             for script in scripts {
-                script.load_module(&module.id, &mut plan, extra_mount)?;
+                script.load_module(
+                    &module.id,
+                    module.mount_path(),
+                    &mut plan,
+                    extra_mount,
+                    &mut mountpoints,
+                )?;
                 if plan.skip {
                     module.skip_mount();
                     return Ok(plan);

@@ -10,7 +10,7 @@ mod tree;
 
 use super::Result;
 pub(super) use bind::bind_mount;
-pub(super) use collect::collect_module_files;
+pub(super) use collect::{collect_module_files, collect_module_mountpoints};
 pub(super) use magic::magic_mount;
 pub(super) use mount_list::MountList;
 

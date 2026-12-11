@@ -182,12 +182,35 @@ These functions are available only inside the `load()` callback:
 
 | Function                  | Behavior                                                                                                                                                                                                            |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mountpoints()`           | Return a sorted, deduplicated array of this module's candidate mount paths before Lua rules are applied. Takes no arguments; paths are module-relative and can be passed directly to functions such as `block`.       |
 | `skip()`                  | Skip all mount content scanning and mounting for the module, clear its rules, ignore subsequent rules, and stop later scripts for that module. Takes no arguments, is idempotent, and creates no `skip_mount` file. |
 | `block(path)`             | Exclude only this module's contribution at a file or directory path, preserving original system content and other modules' contributions.                                                                           |
 | `replace(source, target)` | Replace a module-relative target with an absolute regular file or directory. Directories replace contents as a whole. The last declaration for a target wins; source symlinks and special devices are rejected.     |
 | `remove(path)`            | Hide a file, symlink, or directory in the final mount view, including other modules' contributions at that path, without deleting disk contents. Partition roots cannot be removed.                                 |
 
 Paths are relative to the module root and must start with `system` or an eligible `extra_mount` partition. Examples include `my_product/etc/example.xml` and, for a traditional partition, `system/mi_ext/etc/example.xml`. Absolute targets, empty paths, control characters, and `..` components are rejected. Modules without `system/` can still contribute mount content through rules.
+
+`mountpoints()` recursively lists this module's candidates under `system/` and eligible `extra_mount` partitions, including partition roots, subdirectories, regular files, and symlinks. It does not traverse symlink targets. Module metadata, unconfigured top-level directories, and `.replace` / `.remove` marker files are excluded. A directory marked with `.remove` retains its own path but excludes its descendants; directories marked with `.replace` or `trusted.overlay.opaque=y` still list their contents.
+
+The first call scans and caches a snapshot shared by later calls and other scripts for the same module. Each call returns an independent Lua table. `block`, `remove`, `replace`, and `skip` do not change the snapshot, and targets introduced by rules are not added. An empty module returns an empty array; a scan failure stops the callback and reports the script, module, and cause. Calling `skip()` without calling `mountpoints()` still skips the module before scanning its mount content. Candidates have not yet passed through Lua rules or merging with other modules, so they are not guaranteed to be mounted.
+
+For example, exclude content or skip the entire module based on its candidate paths:
+
+```lua
+API = 2
+MODULE = "example_module"
+
+function load()
+    for _, path in ipairs(mountpoints()) do
+        if path == "system/app/Unwanted" then
+            block(path)
+        elseif path == "system/etc/conflict.conf" then
+            skip()
+            return
+        end
+    end
+end
+```
 
 `skip()` overrides all rules. Otherwise, precedence is `remove > block > replace`, with ancestor `block` / `remove` rules covering descendants. `block` and `replace` apply before the module is merged; `remove` applies to the final tree. `replace` does not change the first-contribution policy for ordinary conflicts between modules.
 

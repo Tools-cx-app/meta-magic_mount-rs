@@ -6,6 +6,245 @@ use std::fs;
 use super::*;
 use crate::framework::{mount::collect_module_files, scanner::scan_modules};
 
+fn mountpoints_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let module = root.path().join("different-directory");
+    fs::create_dir(&module).unwrap();
+    fs::write(
+        module.join("module.prop"),
+        "id=example\nname=Example\nversion=1\nauthor=test\ndescription=test\n",
+    )
+    .unwrap();
+    let scripts = root.path().join("lua");
+    fs::create_dir(&scripts).unwrap();
+    (root, module, scripts)
+}
+
+#[test]
+fn api2_mountpoints_lists_module_candidates_and_can_block_them() {
+    let (root, module, scripts) = mountpoints_fixture();
+    for path in [
+        "system/etc/hidden",
+        "system/etc/replaced",
+        "system/vendor/etc",
+        "my_product/etc",
+        "unconfigured/etc",
+    ] {
+        fs::create_dir_all(module.join(path)).unwrap();
+    }
+    for path in [
+        "system/etc/hosts",
+        "system/etc/hidden/.remove",
+        "system/etc/hidden/.replace",
+        "system/etc/hidden/not-listed",
+        "system/etc/replaced/.replace",
+        "system/etc/replaced/content",
+        "system/vendor/etc/vendor.conf",
+        "my_product/etc/extra.conf",
+        "unconfigured/etc/not-listed",
+    ] {
+        fs::write(module.join(path), "content").unwrap();
+    }
+    std::os::unix::fs::symlink("../etc", module.join("system/etc/link")).unwrap();
+    std::os::unix::fs::symlink("missing", module.join("system/etc/dangling")).unwrap();
+    fs::write(
+        scripts.join("rules.lua"),
+        r#"
+API = 2
+MODULE = 'example'
+function load()
+    local expected = {
+        'my_product', 'my_product/etc', 'my_product/etc/extra.conf',
+        'system', 'system/etc', 'system/etc/dangling', 'system/etc/hidden',
+        'system/etc/hosts', 'system/etc/link', 'system/etc/replaced',
+        'system/etc/replaced/content', 'system/vendor', 'system/vendor/etc',
+        'system/vendor/etc/vendor.conf',
+    }
+    local points = mountpoints()
+    assert(#points == #expected)
+    for i, path in ipairs(points) do
+        assert(path == expected[i], path)
+        if path == 'system/etc/hosts' or path == 'my_product/etc/extra.conf' then
+            block(path)
+        end
+    end
+end
+"#,
+    )
+    .unwrap();
+    let hooks = Extensions::load(&scripts, root.path()).unwrap();
+    let mut modules = scan_modules(root.path());
+    let tree = collect_module_files(
+        root.path(),
+        &mut modules,
+        &[],
+        &["my_product".into(), "my_product".into()],
+        &hooks,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        !tree.children["system"].children["etc"]
+            .children
+            .contains_key("hosts")
+    );
+    assert!(
+        !tree.children["my_product"].children["etc"]
+            .children
+            .contains_key("extra.conf")
+    );
+    let snapshot = serde_json::to_value(&modules).unwrap();
+    assert_eq!(snapshot[0]["rules"]["paths"]["system/etc/hosts"], "block");
+    assert_eq!(
+        snapshot[0]["rules"]["paths"]["my_product/etc/extra.conf"],
+        "block"
+    );
+}
+
+#[test]
+fn api2_mountpoints_snapshot_is_shared_and_tables_are_independent() {
+    let (root, module, scripts) = mountpoints_fixture();
+    fs::create_dir_all(module.join("system/etc")).unwrap();
+    let source = module.join("system/etc/original");
+    fs::write(&source, "content").unwrap();
+    fs::write(
+        scripts.join("10-first.lua"),
+        r#"
+API = 2
+MODULE = 'example'
+function load()
+    local points = mountpoints()
+    assert(#points == 3 and points[3] == 'system/etc/original')
+    points[3] = 'changed'
+    points[4] = 'added'
+    block('system/etc/original')
+    remove('system/etc/removed')
+    replace('/missing', 'system/etc/new')
+    change_source()
+    local again = mountpoints()
+    assert(#again == 3 and again[3] == 'system/etc/original')
+end
+"#,
+    )
+    .unwrap();
+    fs::write(
+        scripts.join("20-second.lua"),
+        r#"
+API = 2
+MODULE = 'example'
+function load()
+    local points = mountpoints()
+    assert(#points == 3 and points[3] == 'system/etc/original')
+    saved_mountpoints = mountpoints
+    skip()
+    assert(mountpoints()[3] == 'system/etc/original')
+end
+"#,
+    )
+    .unwrap();
+    let hooks = Extensions::load(&scripts, root.path()).unwrap();
+    let first = &hooks.module_scripts["example"][0];
+    first
+        .lua
+        .globals()
+        .set(
+            "change_source",
+            first
+                .lua
+                .create_function(move |_, ()| {
+                    fs::remove_file(&source).map_err(mlua::Error::external)
+                })
+                .unwrap(),
+        )
+        .unwrap();
+    let mut modules = scan_modules(root.path());
+    assert!(
+        collect_module_files(root.path(), &mut modules, &[], &[], &hooks)
+            .unwrap()
+            .is_none()
+    );
+    for script in &hooks.module_scripts["example"] {
+        assert!(
+            script
+                .lua
+                .globals()
+                .get::<mlua::Value>("mountpoints")
+                .unwrap()
+                .is_nil()
+        );
+    }
+    let second = &hooks.module_scripts["example"][1];
+    assert!(second.lua.load("saved_mountpoints()").exec().is_err());
+    assert!(!modules[0].is_mountable());
+    assert!(!module.join("skip_mount").exists());
+}
+
+#[test]
+fn api2_mountpoints_handles_empty_and_extra_mount_only_modules() {
+    let (root, module, scripts) = mountpoints_fixture();
+    fs::create_dir_all(module.join("my_product/etc")).unwrap();
+    fs::write(module.join("my_product/etc/content"), "content").unwrap();
+    fs::write(
+        scripts.join("rules.lua"),
+        r#"
+API = 2
+MODULE = 'example'
+function load()
+    local points = mountpoints()
+    if #points > 0 then
+        assert(#points == 3)
+        assert(points[1] == 'my_product')
+        assert(points[2] == 'my_product/etc')
+        assert(points[3] == 'my_product/etc/content')
+        skip()
+        return
+    end
+    replace('/missing', 'system/etc/added')
+    assert(#mountpoints() == 0)
+    skip()
+end
+"#,
+    )
+    .unwrap();
+    for extra_mount in [vec![], vec!["my_product".into()]] {
+        let hooks = Extensions::load(&scripts, root.path()).unwrap();
+        let mut modules = scan_modules(root.path());
+        assert!(
+            collect_module_files(root.path(), &mut modules, &[], &extra_mount, &hooks)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!modules[0].is_mountable());
+    }
+}
+
+#[test]
+fn api2_mountpoints_errors_include_context_and_clean_up_scoped_functions() {
+    let (root, _, scripts) = mountpoints_fixture();
+    let path = scripts.join("rules.lua");
+    fs::write(&path, "API = 2\nMODULE = 'example'\nfunction load() saved_mountpoints = mountpoints; mountpoints(nil) end").unwrap();
+    let hooks = Extensions::load(&scripts, root.path()).unwrap();
+    let mut modules = scan_modules(root.path());
+    let error = collect_module_files(root.path(), &mut modules, &[], &[], &hooks).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains(&path.display().to_string()), "{message}");
+    assert!(message.contains("example"), "{message}");
+    assert!(
+        message.contains("mountpoints expects no arguments"),
+        "{message}"
+    );
+    let script = &hooks.module_scripts["example"][0];
+    assert!(
+        script
+            .lua
+            .globals()
+            .get::<mlua::Value>("mountpoints")
+            .unwrap()
+            .is_nil()
+    );
+    assert!(script.lua.load("saved_mountpoints()").exec().is_err());
+}
+
 #[test]
 fn lua55_global_function_runs_as_a_mount_hook() {
     let dir = tempfile::tempdir().unwrap();
@@ -241,11 +480,13 @@ fn headers_versions_constants_and_callbacks_are_checked() {
         "API = 2\nMODULE = 'example'\nfunction load(arg) end",
         "API = 2\nMODULE = 'example'\nfunction before() end\nfunction load() end",
         "API = 1\nfunction load() end",
+        "API = 1\nfunction mountpoints() end",
         "API = 1\nAPI = 2",
         "API = 1\nMODULE = 'example'",
         "API = 1\nrawset(_G, 'API', 2)",
         "API = 1\nbind_mount('/a', '/b')",
         "API = 2\nMODULE = 'example'\nskip()\nfunction load() end",
+        "API = 2\nMODULE = 'example'\nmountpoints()\nfunction load() end",
     ] {
         fs::write(&path, content).unwrap();
         let error = Extensions::load(dir.path(), dir.path())
@@ -306,6 +547,9 @@ fn api2_validates_path_arguments_and_only_runs_for_eligible_modules() {
         "replace('/source', '/system/a')",
         "replace('/source', 'system/a', 'extra')",
         "skip(true)",
+        "mountpoints(true)",
+        "mountpoints(nil)",
+        "mountpoints('system', 'etc')",
         "bind_mount('/source', '/system/a')",
         "API = 1",
         "MODULE = 'other'",

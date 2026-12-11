@@ -182,12 +182,35 @@ end
 
 | 函数                      | 行为                                                                                                                             |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `mountpoints()`           | 返回当前模块应用 Lua 规则前的挂载候选相对路径数组，按路径排序并去重。无参数，可直接遍历后传给 `block` 等函数。                     |
 | `skip()`                  | 跳过整个模块的挂载扫描与挂载，清空其全部规则，忽略后续规则，并停止同模块后续脚本。无参数、可重复调用，不创建 `skip_mount` 文件。 |
 | `block(path)`             | 仅排除当前模块在该文件或目录路径的贡献，保留系统原内容和其他模块贡献。                                                           |
 | `replace(source, target)` | 用绝对路径的普通文件或目录替换模块相对目标；目录整体替换。同一目标最后一次声明生效，源不能是符号链接或特殊设备。                 |
 | `remove(path)`            | 在最终挂载视图中隐藏文件、符号链接或目录，包括其他模块的同路径贡献，不删除磁盘原内容；不能移除分区根目录。                       |
 
 路径以模块根目录为基准，必须从 `system` 或有效的 `extra_mount` 分区开始。例如 `my_product/etc/example.xml`；传统分区仍写作 `system/mi_ext/etc/example.xml`。拒绝绝对目标、空路径、控制字符及 `..` 分量。没有 `system/` 的模块也可以通过规则贡献挂载。
+
+`mountpoints()` 递归列出当前模块 `system/` 和有效 `extra_mount` 下的候选内容，包括分区根目录、子目录、普通文件和符号链接；不遍历符号链接指向的内容。不包含模块元数据、未配置的顶层目录或 `.replace`、`.remove` 标记文件。被 `.remove` 标记的目录保留目录自身路径，但不列出其子内容；`.replace` 和 `trusted.overlay.opaque=y` 目录仍列出子内容。
+
+首次调用时才扫描并缓存快照，同一模块的后续调用和其他脚本共用该快照，但每次返回独立的 Lua table。`block`、`remove`、`replace`、`skip` 不改变快照，规则新增的目标也不会加入其中。没有候选内容时返回空数组；扫描失败会终止回调并报告脚本、模块及错误原因。不调用 `mountpoints()` 就直接 `skip()`，仍可在扫描挂载内容前跳过模块。候选路径尚未经过 Lua 规则处理或模块间合并，因此不保证最终挂载。
+
+例如，根据候选路径排除内容或跳过整个模块：
+
+```lua
+API = 2
+MODULE = "example_module"
+
+function load()
+    for _, path in ipairs(mountpoints()) do
+        if path == "system/app/Unwanted" then
+            block(path)
+        elseif path == "system/etc/conflict.conf" then
+            skip()
+            return
+        end
+    end
+end
+```
 
 `skip()` 优先于全部规则；其他规则优先级为 `remove > block > replace`，父级 `block` / `remove` 覆盖后代。`block`、`replace` 在当前模块合并前应用，`remove` 在最终树应用。`replace` 不改变不同模块之间普通冲突的先到优先策略。
 

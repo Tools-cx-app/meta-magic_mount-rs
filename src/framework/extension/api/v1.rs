@@ -28,7 +28,8 @@ pub(in crate::framework::extension) struct ApiV1 {
 
 impl Api for ApiV1 {
     const VERSION: u8 = 1;
-    const UNAVAILABLE: &'static [&'static str] = &["load", "skip", "block", "replace", "remove"];
+    const UNAVAILABLE: &'static [&'static str] =
+        &["load", "mountpoints", "skip", "block", "replace", "remove"];
 
     fn callbacks(lua: &Lua) -> Result<Self> {
         Ok(Self {

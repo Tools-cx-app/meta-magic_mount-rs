@@ -11,6 +11,7 @@ use rustc_hash::FxHashSet;
 use super::{Api, string_pair, validate_path};
 use crate::framework::error::{Error, Result};
 use crate::framework::extension::core::Script;
+use crate::framework::mount::collect_module_mountpoints;
 
 #[derive(Debug, Default)]
 pub struct ModulePlan {
@@ -91,12 +92,30 @@ impl Script<ApiV2> {
     pub(in crate::framework::extension) fn load_module(
         &self,
         module: &str,
+        module_dir: &Path,
         plan: &mut ModulePlan,
         extra_mount: &[String],
+        mountpoints: &mut Option<Vec<String>>,
     ) -> Result<()> {
         let plan = RefCell::new(plan);
         self.lua
             .scope(|scope| {
+                self.lua.globals().raw_set(
+                    "mountpoints",
+                    scope.create_function_mut(|lua, args: MultiValue| {
+                        if !args.is_empty() {
+                            return Err(mlua::Error::runtime("mountpoints expects no arguments"));
+                        }
+                        let paths = match mountpoints {
+                            Some(paths) => paths,
+                            None => mountpoints.insert(
+                                collect_module_mountpoints(module_dir, extra_mount)
+                                    .map_err(mlua::Error::external)?,
+                            ),
+                        };
+                        lua.create_sequence_from(paths.iter().map(String::as_str))
+                    })?,
+                )?;
                 self.lua.globals().raw_set(
                     "skip",
                     scope.create_function_mut(|_, args: MultiValue| {
@@ -151,7 +170,7 @@ impl Script<ApiV2> {
                     })?,
                 )?;
                 let result = self.callbacks.load.call::<()>(());
-                for name in ["skip", "block", "remove", "replace"] {
+                for name in ["mountpoints", "skip", "block", "remove", "replace"] {
                     self.lua.globals().raw_set(name, Value::Nil)?;
                 }
                 result

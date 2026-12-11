@@ -188,6 +188,29 @@ fn collect_contribution(
     Ok(contribution)
 }
 
+/// Lists the module's original candidates using the same marker handling as collection.
+pub(in crate::framework) fn collect_module_mountpoints(
+    module_dir: &Path,
+    extra_mount: &[String],
+) -> Result<Vec<String>> {
+    fn visit(node: &Node, parent: &Path, paths: &mut Vec<String>) {
+        let path = parent.join(&node.name);
+        paths.push(path.to_string_lossy().into_owned());
+        for child in node.children.values() {
+            visit(child, &path, paths);
+        }
+    }
+
+    let contribution = collect_contribution(module_dir, &ModulePlan::default(), extra_mount)?;
+    let mut paths = Vec::new();
+    for node in contribution.children.values() {
+        visit(node, Path::new(""), &mut paths);
+    }
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
 fn read_blocklist(modules_dir: &Path) -> FxHashSet<String> {
     let path = modules_dir.join(env!("MODULE_ID")).join("metainstall.sh");
     let script = match fs::read_to_string(&path) {
