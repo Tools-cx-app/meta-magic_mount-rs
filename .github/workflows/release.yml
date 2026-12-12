@@ -123,6 +123,6 @@ jobs:
         with:
           bot-token: ${{ secrets.BOT_TOKEN }}
           chat-id: ${{ secrets.CHAT_ID }}
-          artifact-names: magic_mount_rs-*
+          path: output/*.zip
           tags: metamodule
           is-release: "true"
