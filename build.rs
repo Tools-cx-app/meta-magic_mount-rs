@@ -39,9 +39,7 @@ fn main() -> Result<()> {
     let toml = fs::read_to_string("Cargo.toml")?;
     let data: CargoConfig = toml::from_str(&toml)?;
 
-    gen_module_prop(&data)?;
-
-    Ok(())
+    gen_module_prop(&data.package)
 }
 
 fn cal_version_code(version: &str) -> Result<usize> {
@@ -76,35 +74,18 @@ fn cal_git_code() -> Result<i32> {
     .parse::<i32>()?)
 }
 
-fn gen_module_prop(data: &CargoConfig) -> Result<()> {
-    let package = &data.package;
+fn gen_module_prop(package: &Package) -> Result<()> {
     let id = package.name.replace('-', "_");
     let version_code = cal_version_code(&package.version)?;
-    let authors = &package.authors;
-    let mut author = String::new();
-    let mut conut = 0;
-    for a in authors {
-        conut += 1;
-        if conut > 1 {
-            author += &format!("& {a} ");
-        } else {
-            author += &format!("{a} ");
-        }
-    }
-    let author = author.trim();
+    let author = package.authors.join(" & ");
     let version = format!("{}-{}", package.version, cal_git_code()?);
-
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open("module/module.prop")?;
+    let mut file = fs::File::create("module/module.prop")?;
 
     writeln!(file, "id={id}")?;
     writeln!(file, "name={}", package.metadata.magic_mount_rs.name)?;
     writeln!(file, "version=v{}", version.trim())?;
     writeln!(file, "versionCode={version_code}")?;
-    writeln!(file, "author={author}")?;
+    writeln!(file, "author={}", author.trim())?;
     writeln!(
         file,
         "updateJson={}",
@@ -114,6 +95,6 @@ fn gen_module_prop(data: &CargoConfig) -> Result<()> {
     writeln!(file, "actionIcon=launcher.png")?;
     writeln!(file, "metamodule=1")?;
 
-    println!("cargo:rustc-env=MODULE_ID={}", id);
+    println!("cargo:rustc-env=MODULE_ID={id}");
     Ok(())
 }

@@ -25,8 +25,7 @@ fn extra_mount_selects_only_missing_system_entries() {
     symlink(root.join("link"), root.join("system/link")).unwrap();
     symlink("missing", root.join("system/dangling")).unwrap();
     symlink("loop", root.join("system/loop")).unwrap();
-    let mut config = Config::default();
-    config.extra_mount = [
+    let extra_mount = [
         "my_product",
         "my_product",
         "directory",
@@ -46,8 +45,11 @@ fn extra_mount_selects_only_missing_system_entries() {
         "a/b",
         "a\0b",
     ]
-    .map(str::to_string)
-    .to_vec();
+    .map(str::to_owned);
+    let config = Config {
+        extra_mount: extra_mount.into(),
+        ..Config::default()
+    };
     assert_eq!(config.extra_mount_partitions(root), ["my_product"]);
     fs::remove_dir_all(root.join("system")).unwrap();
     symlink("system", root.join("system")).unwrap();
@@ -58,9 +60,11 @@ fn extra_mount_selects_only_missing_system_entries() {
 fn test_config_save_and_load_flow() {
     let tmp_dir = tempfile::tempdir().unwrap();
     let config_file_path = tmp_dir.path().join("config.toml");
-    let mut config = Config::default();
-    config.partitions = vec!["vendor".to_string()];
-    config.umount = true;
+    let config = Config {
+        partitions: vec!["vendor".to_owned()],
+        umount: true,
+        ..Config::default()
+    };
     assert!(config.save(&config_file_path).is_ok());
 
     let loaded_config = Config::load(&config_file_path).unwrap();

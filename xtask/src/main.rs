@@ -5,6 +5,7 @@ mod zip_ext;
 
 use std::{
     fs,
+    io::{BufReader, Read},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -13,10 +14,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use fs_extra::{dir, file};
 use serde::{Deserialize, Serialize};
-use zip::{CompressionMethod, write::SimpleFileOptions};
-
 use sha2::{Digest, Sha256};
-use std::io::{BufReader, Read};
+use zip::{CompressionMethod, write::SimpleFileOptions};
 
 use crate::zip_ext::zip_create_from_directory_with_options;
 
@@ -32,12 +31,11 @@ struct CargoConfig {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct UpdateJson {
     version: String,
-    #[serde(rename = "versionCode")]
-    versioncode: usize,
-    #[serde(rename = "zipUrl")]
-    zipurl: String,
+    version_code: usize,
+    zip_url: String,
     changelog: String,
 }
 
@@ -110,30 +108,14 @@ impl Targets {
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
-
-    match cli.command {
-        Commands::Check { verbose } => {
-            check(verbose)?;
-        }
-        Commands::Build { verbose, target } => {
-            match_build(verbose, target)?;
-        }
-        Commands::Clean => {
-            clean()?;
-        }
-        Commands::Format { verbose } => {
-            format(verbose)?;
-        }
-        Commands::Lint { fix } => {
-            lint(fix)?;
-        }
-        Commands::Update => {
-            update()?;
-        }
+    match Cli::parse().command {
+        Commands::Check { verbose } => check(verbose),
+        Commands::Build { verbose, target } => build_package(verbose, target),
+        Commands::Clean => clean(),
+        Commands::Format { verbose } => format(verbose),
+        Commands::Lint { fix } => lint(fix),
+        Commands::Update => update(),
     }
-
-    Ok(())
 }
 
 fn cal_version_code(version: &str) -> Result<usize> {
@@ -170,20 +152,16 @@ fn cal_git_code() -> Result<i32> {
 
 fn update() -> Result<()> {
     let toml = fs::read_to_string("Cargo.toml")?;
-    let data: CargoConfig = toml::from_str(&toml)?;
-
-    //build()?;
+    let config: CargoConfig = toml::from_str(&toml)?;
+    let version = config.package.version;
+    let commit_count = cal_git_code()?;
 
     let json = UpdateJson {
-        versioncode: cal_version_code(&data.package.version)?,
-        // Fixed typo here as well
-        version: data.package.version.clone(),
-        zipurl: format!(
-            "https://github.com/Tools-cx-app/meta-magic_mount-rs/releases/download/v{}/magic_mount_rs-{}-{}-universal.zip",
-            data.package.version.clone(),
-            data.package.version,
-            cal_git_code()?
+        version_code: cal_version_code(&version)?,
+        zip_url: format!(
+            "https://github.com/Tools-cx-app/meta-magic_mount-rs/releases/download/v{version}/magic_mount_rs-{version}-{commit_count}-universal.zip"
         ),
+        version,
         changelog: String::from(
             "https://github.com/Tools-cx-app/meta-magic_mount-rs/raw/master/update/changelog.md",
         ),
@@ -246,125 +224,17 @@ fn format(verbose: bool) -> Result<()> {
     Ok(())
 }
 
-fn match_build(verbose: bool, target: Targets) -> Result<()> {
+fn build_package(verbose: bool, target: Targets) -> Result<()> {
     let temp_dir = temp_dir();
     let bin_path = temp_dir.join("bin");
     let toml = fs::read_to_string("Cargo.toml")?;
     let data: CargoConfig = toml::from_str(&toml)?;
 
     let _ = fs::remove_dir_all(&temp_dir);
-    let _ = fs::create_dir_all(&temp_dir);
-    let _ = fs::create_dir_all(&bin_path);
+    fs::create_dir_all(&bin_path)?;
     build(verbose, target, data.package.name)?;
-    match target {
-        Targets::Arm64 => {
-            let arm64_v8a = bin_path.join("arm64-v8a").join("magic_mount_rs");
-
-            let _ = fs::create_dir_all(arm64_v8a.parent().unwrap());
-
-            file::copy(
-                aarch64_bin_path(),
-                &arm64_v8a,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-        }
-        Targets::Armv7 => {
-            let armeabi_v7a = bin_path.join("armeabi-v7a").join("magic_mount_rs");
-
-            let _ = fs::create_dir_all(armeabi_v7a.parent().unwrap());
-
-            file::copy(
-                armv7_bin_path(),
-                &armeabi_v7a,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-        }
-        Targets::X86_64 => {
-            let x86_64 = bin_path.join("x86_64").join("magic_mount_rs");
-
-            let _ = fs::create_dir_all(x86_64.parent().unwrap());
-
-            file::copy(
-                x86_64_bin_path(),
-                &x86_64,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-        }
-        Targets::Riscv64 => {
-            let riscv64 = bin_path.join("riscv64").join("magic_mount_rs");
-
-            let _ = fs::create_dir_all(riscv64.parent().unwrap());
-
-            file::copy(
-                riscv64_bin_path(),
-                &riscv64,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-        }
-        Targets::Universal => {
-            let arm64_v8a = bin_path.join("arm64-v8a").join("magic_mount_rs");
-            let armeabi_v7a = bin_path.join("armeabi-v7a").join("magic_mount_rs");
-            let x86_64 = bin_path.join("x86_64").join("magic_mount_rs");
-            let riscv64 = bin_path.join("riscv64").join("magic_mount_rs");
-
-            let _ = fs::create_dir_all(arm64_v8a.parent().unwrap());
-            let _ = fs::create_dir_all(armeabi_v7a.parent().unwrap());
-            let _ = fs::create_dir_all(x86_64.parent().unwrap());
-            let _ = fs::create_dir_all(riscv64.parent().unwrap());
-
-            file::copy(
-                armv7_bin_path(),
-                &armeabi_v7a,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-            file::copy(
-                aarch64_bin_path(),
-                &arm64_v8a,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-            file::copy(
-                x86_64_bin_path(),
-                &x86_64,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-            file::copy(
-                riscv64_bin_path(),
-                &riscv64,
-                &file::CopyOptions::new().overwrite(true),
-            )?;
-        }
-    }
-
-    let mut vec_temp_dir: Vec<PathBuf> = vec![temp_dir.clone()];
-    while let Some(current) = vec_temp_dir.pop() {
-        for entry in fs::read_dir(current)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.is_dir() {
-                vec_temp_dir.push(path);
-            } else {
-                let mut hasher = Sha256::new();
-                let file = fs::File::open(&path)?;
-                let mut reader = BufReader::new(file);
-                let mut buffer = [0; 8192];
-                loop {
-                    let n = reader.read(&mut buffer)?;
-                    if n == 0 {
-                        break;
-                    }
-                    hasher.update(&buffer[..n]);
-                }
-                let hex: String = hasher
-                    .finalize()
-                    .iter()
-                    .map(|b| format!("{:02x}", b))
-                    .collect();
-                let mut out_path = path.into_os_string();
-                out_path.push(".sha256");
-                fs::write(out_path, hex)?;
-            }
-        }
-    }
+    copy_binaries(target, &bin_path)?;
+    write_checksums(&temp_dir)?;
 
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
@@ -378,9 +248,60 @@ fn match_build(verbose: bool, target: Targets) -> Result<()> {
         )),
         &temp_dir,
         |_| options,
-    )
-    .unwrap();
+    )?;
 
+    Ok(())
+}
+
+fn copy_binaries(target: Targets, bin_dir: &Path) -> Result<()> {
+    let options = file::CopyOptions::new().overwrite(true);
+    for (arch, abi, triple) in [
+        (Targets::Arm64, "arm64-v8a", "aarch64-linux-android"),
+        (Targets::Armv7, "armeabi-v7a", "armv7-linux-androideabi"),
+        (Targets::X86_64, "x86_64", "x86_64-linux-android"),
+        (Targets::Riscv64, "riscv64", "riscv64-linux-android"),
+    ] {
+        if target != Targets::Universal && target != arch {
+            continue;
+        }
+        let source = Path::new("target")
+            .join(triple)
+            .join("release/magic_mount_rs");
+        let destination = bin_dir.join(abi);
+        fs::create_dir_all(&destination)?;
+        file::copy(source, destination.join("magic_mount_rs"), &options)?;
+    }
+    Ok(())
+}
+
+fn write_checksums(directory: &Path) -> Result<()> {
+    let mut pending = vec![directory.to_owned()];
+    let mut buffer = [0; 8192];
+    while let Some(current) = pending.pop() {
+        for entry in fs::read_dir(current)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+
+            let mut hasher = Sha256::new();
+            let mut reader = BufReader::new(fs::File::open(&path)?);
+            loop {
+                let bytes_read = reader.read(&mut buffer)?;
+                if bytes_read == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..bytes_read]);
+            }
+            let checksum: String = hasher
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            fs::write(path.with_added_extension("sha256"), checksum)?;
+        }
+    }
     Ok(())
 }
 
@@ -460,11 +381,11 @@ fn build(verbose: bool, target: Targets, name: String) -> Result<()> {
         &module_dir,
         &temp_dir,
         &dir::CopyOptions::new().overwrite(true).content_only(true),
-    )
-    .unwrap();
+    )?;
 
-    if temp_dir.join(".gitignore").exists() {
-        fs::remove_file(temp_dir.join(".gitignore")).unwrap();
+    let gitignore = temp_dir.join(".gitignore");
+    if gitignore.exists() {
+        fs::remove_file(gitignore)?;
     }
 
     Ok(())
@@ -476,34 +397,6 @@ fn module_dir() -> PathBuf {
 
 fn temp_dir() -> PathBuf {
     Path::new("output").join(".temp")
-}
-
-fn aarch64_bin_path() -> PathBuf {
-    Path::new("target")
-        .join("aarch64-linux-android")
-        .join("release")
-        .join("magic_mount_rs")
-}
-
-fn armv7_bin_path() -> PathBuf {
-    Path::new("target")
-        .join("armv7-linux-androideabi")
-        .join("release")
-        .join("magic_mount_rs")
-}
-
-fn x86_64_bin_path() -> PathBuf {
-    Path::new("target")
-        .join("x86_64-linux-android")
-        .join("release")
-        .join("magic_mount_rs")
-}
-
-fn riscv64_bin_path() -> PathBuf {
-    Path::new("target")
-        .join("riscv64-linux-android")
-        .join("release")
-        .join("magic_mount_rs")
 }
 
 fn cargo_ndk(target: Targets) -> Command {

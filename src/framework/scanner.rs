@@ -11,11 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::error::{Error, Result};
 use super::paths;
 
-/// Validate `module_id` format and security
-/// Module ID must match: ^[a-zA-Z][a-zA-Z0-9._-]+$
-/// - Must start with a letter (a-zA-Z)
-/// - Followed by one or more alphanumeric, dot, underscore, or hyphen characters
-/// - Minimum length: 2 characters
+/// Requires an ASCII letter followed by one or more ASCII letters, digits, dots,
+/// underscores or hyphens.
 pub fn validate_module_id(module_id: &str) -> Result<()> {
     let re = Regex::new(r"^[a-zA-Z][a-zA-Z0-9._-]+$")?;
     if re.is_match(module_id) {
@@ -25,18 +22,6 @@ pub fn validate_module_id(module_id: &str) -> Result<()> {
             module_id: module_id.to_string(),
         })
     }
-}
-
-#[derive(Debug)]
-struct ModuleRecord {
-    id: String,
-    name: String,
-    version: String,
-    author: String,
-    description: String,
-    disabled: bool,
-    skip_mount: bool,
-    source_path: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -72,9 +57,7 @@ impl AppModule {
     }
 
     pub fn skip_mount(&mut self) {
-        self.is_mounted = false;
-        self.mode = "ignore".into();
-        self.rules.default_mode = "ignore".into();
+        self.set_mount_state(false);
         self.rules.paths.clear();
     }
 
@@ -102,86 +85,58 @@ where
     let buffer = fs::read_to_string(path)?;
     let mut map = FxHashMap::default();
     PropertiesIter::new_with_encoding(Cursor::new(buffer), encoding_rs::UTF_8).read_into(
-        |k, v| {
-            map.insert(k, v);
+        |key, value| {
+            map.insert(key, value);
         },
     )?;
 
     Ok(map)
 }
 
-fn collect_modules<P>(module_dir: P) -> Vec<ModuleRecord>
-where
-    P: AsRef<Path>,
-{
-    let mut modules = Vec::new();
-
-    if let Ok(entries) = module_dir.as_ref().read_dir() {
-        for entry in entries.flatten() {
-            let path = entry.path();
-
-            if !path.is_dir() {
-                continue;
-            }
-
-            if !path.join("module.prop").exists() {
-                continue;
-            }
-
-            let disabled = path.join(paths::DISABLE_FILE_NAME).exists()
-                || path.join(paths::REMOVE_FILE_NAME).exists();
-            let skip_mount = path.join(paths::SKIP_MOUNT_FILE_NAME).exists();
-
-            let prop_path = path.join("module.prop");
-
-            let Ok(prop) = read_prop(prop_path) else {
-                continue;
-            };
-            let Some(id) = prop.get("id") else {
-                log::warn!("{} missing module id", path.display());
-                continue;
-            };
-            let Some(name) = prop.get("name") else {
-                log::warn!("{} missing module name", path.display());
-                continue;
-            };
-            let Some(version) = prop.get("version") else {
-                log::warn!("{} missing module version", path.display());
-                continue;
-            };
-            let Some(author) = prop.get("author") else {
-                log::warn!("{} missing module author", path.display());
-                continue;
-            };
-            let Some(description) = prop.get("description") else {
-                log::warn!("{} missing module description", path.display());
-                continue;
-            };
-
-            if validate_module_id(id).is_ok() {
-                modules.push(ModuleRecord {
-                    id: id.clone(),
-                    name: name.clone(),
-                    version: version.clone(),
-                    author: author.clone(),
-                    description: description.clone(),
-                    disabled,
-                    skip_mount,
-                    source_path: path.to_str().unwrap_or_default().to_string(),
-                });
-            }
-        }
+fn scan_module(path: &Path) -> Option<AppModule> {
+    if !path.is_dir() {
+        return None;
     }
-    modules.sort_by(|a, b| a.id.cmp(&b.id));
 
-    modules
+    let mut properties = read_prop(path.join("module.prop")).ok()?;
+    let mut required = |key: &str| {
+        properties.remove(key).or_else(|| {
+            log::warn!("{} missing module {key}", path.display());
+            None
+        })
+    };
+    let id = required("id")?;
+    let name = required("name")?;
+    let version = required("version")?;
+    let author = required("author")?;
+    let description = required("description")?;
+    validate_module_id(&id).ok()?;
+
+    let enabled = !path.join(paths::DISABLE_FILE_NAME).exists()
+        && !path.join(paths::REMOVE_FILE_NAME).exists();
+    Some(AppModule {
+        id,
+        name,
+        version,
+        author,
+        description,
+        mode: "ignore".into(),
+        is_mounted: false,
+        enabled,
+        scan_allowed: enabled && !path.join(paths::SKIP_MOUNT_FILE_NAME).exists(),
+        source_path: path.to_str().unwrap_or_default().to_owned(),
+        rules: ModuleRules {
+            default_mode: "ignore".into(),
+            paths: BTreeMap::new(),
+        },
+    })
 }
 
 pub fn show_modules(mut modules: Vec<AppModule>, snapshot_path: &Path) -> Result<Vec<AppModule>> {
-    let orgi = fs::read_to_string(snapshot_path)?;
-    let orgi_modules: Vec<AppModule> = serde_json::from_str(&orgi)?;
+    let snapshot = fs::read_to_string(snapshot_path)?;
+    let saved_modules: Vec<AppModule> = serde_json::from_str(&snapshot)?;
 
-    let mut mounted_modules: FxHashMap<_, _> = orgi_modules
+    let mut mounted_modules: FxHashMap<_, _> = saved_modules
         .into_iter()
         .map(|module| (module.id, (module.is_mounted, module.mode, module.rules)))
         .collect();
@@ -204,25 +159,15 @@ pub fn scan_modules<P>(module_dir: P) -> Vec<AppModule>
 where
     P: AsRef<Path>,
 {
-    collect_modules(module_dir)
-        .into_iter()
-        .map(|module| AppModule {
-            id: module.id,
-            name: module.name,
-            version: module.version,
-            author: module.author,
-            description: module.description,
-            mode: "ignore".into(),
-            is_mounted: false,
-            enabled: !module.disabled,
-            scan_allowed: !module.disabled && !module.skip_mount,
-            source_path: module.source_path,
-            rules: ModuleRules {
-                default_mode: "ignore".into(),
-                paths: BTreeMap::new(),
-            },
-        })
-        .collect()
+    let Ok(entries) = module_dir.as_ref().read_dir() else {
+        return Vec::new();
+    };
+    let mut modules: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| scan_module(&entry.path()))
+        .collect();
+    modules.sort_by(|left, right| left.id.cmp(&right.id));
+    modules
 }
 
 #[cfg(test)]
