@@ -6,7 +6,7 @@ use std::{
     fs, io,
     os::{fd::RawFd, unix::ffi::OsStrExt},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::LazyLock,
 };
 
 use anyhow::Context;
@@ -14,8 +14,12 @@ use parking_lot::Mutex;
 
 use crate::framework::Result;
 
-static DRIVER_FD: OnceLock<RawFd> = OnceLock::new();
-static LIST: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static DRIVER_FD: LazyLock<Option<RawFd>> =
+    LazyLock::new(|| scan_driver_fd().or_else(request_driver_fd));
+static PENDING_UMOUNTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+const FLAG_LATE_LOAD: u32 = 1 << 2;
+const TRY_UMOUNT_ADD: u8 = 1;
 
 const GET_INFO: u32 = libc::_IOR::<GetInfoCmd>(b'K' as u32, 2) as u32;
 // These UAPI requests encode size 0 despite accepting command buffers.
@@ -46,9 +50,9 @@ struct TryUmountCmd {
     mode: u8,
 }
 
-fn scan_driver_fd(dir: &Path) -> io::Result<Option<RawFd>> {
+fn scan_driver_fd() -> Option<RawFd> {
     let mut driver = None;
-    for entry in fs::read_dir(dir)?.flatten() {
+    for entry in fs::read_dir("/proc/self/fd").ok()?.flatten() {
         let Ok(fd) = entry.file_name().to_string_lossy().parse::<RawFd>() else {
             continue;
         };
@@ -56,43 +60,33 @@ fn scan_driver_fd(dir: &Path) -> io::Result<Option<RawFd>> {
             continue;
         };
         if target == Path::new("anon_inode:[ksu_driver_su]") {
-            return Ok(Some(fd));
+            return Some(fd);
         }
         if target == Path::new("anon_inode:[ksu_driver]") {
             driver = Some(fd);
         }
     }
-    Ok(driver)
+    driver
 }
 
-fn driver_fd() -> RawFd {
-    *DRIVER_FD.get_or_init(|| {
-        if let Some(fd) = scan_driver_fd(Path::new("/proc/self/fd")).ok().flatten() {
-            return fd;
-        }
-        let mut fd: RawFd = -1;
-        // SAFETY: ReSukiSU's reboot hook writes an fd to the valid output pointer.
-        unsafe {
-            libc::syscall(
-                libc::SYS_reboot,
-                0xDEADBEEF_u32,
-                0xCAFEBABE_u32,
-                0,
-                &raw mut fd,
-            );
-        }
-        fd
-    })
+fn request_driver_fd() -> Option<RawFd> {
+    let mut fd: RawFd = -1;
+    // SAFETY: ReSukiSU's reboot hook writes an fd to the valid output pointer.
+    unsafe {
+        libc::syscall(
+            libc::SYS_reboot,
+            0xDEADBEEF_u32,
+            0xCAFEBABE_u32,
+            0,
+            &raw mut fd,
+        );
+    }
+    (fd >= 0).then_some(fd)
 }
 
 fn ksuctl<T>(request: u32, cmd: &mut T) -> io::Result<()> {
-    let fd = driver_fd();
-    if fd < 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "KernelSU driver fd unavailable",
-        ));
-    }
+    let fd = DRIVER_FD
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "KernelSU driver fd unavailable"))?;
     // SAFETY: Private callers supply the matching repr(C) UAPI buffer, which
     // remains valid for the entire synchronous ioctl call.
     let ret = unsafe { libc::ioctl(fd, request as _, cmd as *mut T) };
@@ -103,48 +97,36 @@ fn ksuctl<T>(request: u32, cmd: &mut T) -> io::Result<()> {
     }
 }
 
-fn get_info_with(
-    mut call: impl FnMut(u32, &mut GetInfoCmd) -> io::Result<()>,
-) -> io::Result<GetInfoCmd> {
+fn get_info() -> io::Result<GetInfoCmd> {
     let mut cmd = GetInfoCmd::default();
-    if call(GET_INFO, &mut cmd).is_err() {
+    if ksuctl(GET_INFO, &mut cmd).is_err() {
         cmd = GetInfoCmd::default();
-        call(GET_INFO_LEGACY, &mut cmd)?;
+        ksuctl(GET_INFO_LEGACY, &mut cmd)?;
     }
     Ok(cmd)
 }
 
-fn add_umount_with(
-    target: &Path,
-    call: impl FnOnce(&mut TryUmountCmd) -> io::Result<()>,
-) -> anyhow::Result<()> {
-    (|| -> anyhow::Result<()> {
-        let bytes = target.as_os_str().as_bytes();
-        anyhow::ensure!(
-            !bytes.is_empty() && bytes.len() <= 255,
-            "mount path must be 1–255 bytes"
-        );
-        let path = CString::new(bytes)?;
-        let mut cmd = TryUmountCmd {
-            arg: path.as_ptr() as u64,
-            flags: libc::MNT_DETACH as u32,
-            mode: 1,
-        };
-        match call(&mut cmd) {
-            Err(error) if error.raw_os_error() == Some(libc::EEXIST) => Ok(()),
-            result => Ok(result?),
-        }
-    })()
-    .with_context(|| {
-        format!(
-            "Failed to register KernelSU unmount path {}",
-            target.display()
-        )
-    })
+fn register_umount(target: &Path) -> anyhow::Result<()> {
+    let bytes = target.as_os_str().as_bytes();
+    anyhow::ensure!(
+        (1..=255).contains(&bytes.len()),
+        "mount path must be 1–255 bytes"
+    );
+    let path = CString::new(bytes)?;
+    let mut cmd = TryUmountCmd {
+        arg: path.as_ptr() as u64,
+        flags: libc::MNT_DETACH as u32,
+        mode: TRY_UMOUNT_ADD,
+    };
+    match ksuctl(MANAGE_TRY_UMOUNT, &mut cmd) {
+        Ok(()) => Ok(()),
+        Err(error) if error.raw_os_error() == Some(libc::EEXIST) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub fn check_ksu() -> bool {
-    match get_info_with(ksuctl) {
+    match get_info() {
         Ok(info) => {
             log::info!("KernelSU Version: {}", info.version);
             true
@@ -156,17 +138,15 @@ pub fn check_ksu() -> bool {
     }
 }
 
-fn check_late_load_with(call: impl FnMut(u32, &mut GetInfoCmd) -> io::Result<()>) -> bool {
-    get_info_with(call).is_ok_and(|info| info.flags & (1 << 2) != 0)
-}
-
 pub fn check_late_load() -> bool {
-    check_late_load_with(ksuctl)
+    get_info().is_ok_and(|info| info.flags & FLAG_LATE_LOAD != 0)
 }
 
-fn check_kpm_with(call: impl FnOnce(u32, &mut EnableKpmCmd) -> io::Result<()>) -> Option<bool> {
+/// Some reports an accessible ENABLE_KPM API and its enabled state.
+/// None means probing failed, including unsupported or permission denied.
+pub fn check_kpm() -> Option<bool> {
     let mut cmd = EnableKpmCmd::default();
-    match call(ENABLE_KPM, &mut cmd) {
+    match ksuctl(ENABLE_KPM, &mut cmd) {
         Ok(()) => Some(cmd.enabled != 0),
         Err(error) => {
             log::debug!("KPM detection failed: {error}");
@@ -175,38 +155,34 @@ fn check_kpm_with(call: impl FnOnce(u32, &mut EnableKpmCmd) -> io::Result<()>) -
     }
 }
 
-/// Some reports an accessible ENABLE_KPM API and its enabled state.
-/// None means probing failed, including unsupported or permission denied.
-pub fn check_kpm() -> Option<bool> {
-    check_kpm_with(ksuctl)
-}
-
-pub fn send_unmountable<P>(target: P)
-where
-    P: AsRef<Path>,
-{
-    if !check_ksu() {
-        return;
+pub fn send_unmountable(target: impl Into<PathBuf>) {
+    let mut pending = PENDING_UMOUNTS.lock();
+    if pending.is_empty() {
+        if !check_ksu() {
+            return;
+        }
+        if check_kpm().is_some() {
+            log::warn!("KPM interface detected, unmount registration may fail on SukiSU-Ultra");
+        }
     }
-
-    if check_kpm().is_some() {
-        log::warn!(
-            "The ioctl function of SukiSU-Ultra has been broken, and umount is now disabled."
-        );
-    }
-
-    LIST.lock().push(target.as_ref().to_path_buf());
+    pending.push(target.into());
 }
 
 pub fn unmount() -> Result<()> {
-    if check_ksu() {
-        let mut control = LIST.lock();
-        for target in control.iter() {
-            add_umount_with(target, |cmd| ksuctl(MANAGE_TRY_UMOUNT, cmd))?;
-            log::debug!("registered KernelSU unmount path {}", target.display());
-        }
-        control.clear();
+    let mut pending = PENDING_UMOUNTS.lock();
+    if pending.is_empty() || !check_ksu() {
+        return Ok(());
     }
 
+    for target in pending.iter() {
+        register_umount(target).with_context(|| {
+            format!(
+                "Failed to register KernelSU unmount path {}",
+                target.display()
+            )
+        })?;
+        log::debug!("registered KernelSU unmount path {}", target.display());
+    }
+    pending.clear();
     Ok(())
 }
