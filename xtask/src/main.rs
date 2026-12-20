@@ -318,14 +318,7 @@ fn build(verbose: bool, target: Targets, name: String) -> Result<()> {
 
     if target != Targets::Riscv64 {
         let mut cargo = cargo_ndk(target);
-        let args = vec![
-            "build",
-            "-Z",
-            "build-std-features=optimize_for_size",
-            "-Z",
-            "trim-paths",
-            "-r",
-        ];
+        let args = vec!["build", "-Z", "build-std-features=optimize_for_size", "-r"];
 
         if verbose {
             cargo.arg("--verbose");
