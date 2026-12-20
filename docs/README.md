@@ -48,6 +48,12 @@ Magic Mount Metamodule（mmrs）是使用 Rust 实现的 Magic Mount 元模块�
 
 配置保存在 `/data/adb/magic_mount/config.toml`。更新安装会保留已有配置；卸载元模块会删除整个 `/data/adb/magic_mount/`，包括配置和 Lua 脚本。
 
+### **启动循环保护**
+
+如果连续 3 次启动都进入了挂载阶段，但未执行 `boot-completed.sh`，mmrs 会从第 4 次启动起暂停挂载。充电模式和同一次启动中的重复调用不计数，正常启动完成后计数清零。
+
+保护触发后，mmrs 会跳过所有自动挂载（包括 Lua 绑定挂载），不会禁用其他模块。排查并处理有问题的模块或脚本后，以 Root 权限删除 `/data/adb/magic_mount/disable` 并重启，即可恢复挂载。
+
 ## **自定义配置**
 
 推荐通过 WebUI 配置页修改，也可以直接编辑 TOML 文件。MiuiX 与 MD3 均支持添加和删除 `partitions`、`extra_mount` 条目；分区是否满足文件系统条件由后端检查。
@@ -341,6 +347,7 @@ logcat -d -s MagicMount
 
 - [5ec1cff/KernelSU](https://github.com/5ec1cff/KernelSU/blob/52f1f575ce2bd0ca46ebf644fd00a838af9f344e/userspace/ksud/src/magic_mount.rs)：Magic Mount 原始实现。
 - [YuzakiKokuban](https://github.com/YuzakiKokuban)：WebUI 改进。
+- [maxsteeel/NoMount](https://github.com/maxsteeel/nomount/blob/master/module/common.sh)：启动循环检测与保护机制参考。
 - [shadow3aaa/fas-rs](https://github.com/shadow3aaa/fas-rs)：配置与 Lua 扩展的模块结构参考，以及本文档的排版参考。
 
 ## **许可证**

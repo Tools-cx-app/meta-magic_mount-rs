@@ -48,6 +48,12 @@ The installer recognizes the `arm64`, `arm`, `x64`, and `riscv64` architecture i
 
 Configuration lives at `/data/adb/magic_mount/config.toml`. Updates preserve an existing configuration; uninstalling the metamodule deletes the entire `/data/adb/magic_mount/` directory, including configuration and Lua scripts.
 
+### **Bootloop protection**
+
+If three consecutive boots reach the mount stage but never run `boot-completed.sh`, mmrs suspends mounting starting with the fourth boot. Charger mode and repeated calls during the same boot do not count. A completed boot resets the counter.
+
+Protection skips all automatic mounts, including Lua bind mounts, without disabling other modules. After fixing the offending module or script, delete `/data/adb/magic_mount/disable` as root and reboot to resume mounting.
+
 ## **Configuration**
 
 Use the WebUI configuration page or edit the TOML file directly. Both MiuiX and MD3 let you add and remove `partitions` and `extra_mount` entries. The backend checks filesystem eligibility.
@@ -341,6 +347,7 @@ When reporting a problem, include device and root platform details, the version,
 
 - [5ec1cff/KernelSU](https://github.com/5ec1cff/KernelSU/blob/52f1f575ce2bd0ca46ebf644fd00a838af9f344e/userspace/ksud/src/magic_mount.rs): original Magic Mount implementation.
 - [YuzakiKokuban](https://github.com/YuzakiKokuban): WebUI improvements.
+- [maxsteeel/NoMount](https://github.com/maxsteeel/nomount/blob/master/module/common.sh): reference for bootloop detection and protection.
 - [shadow3aaa/fas-rs](https://github.com/shadow3aaa/fas-rs): reference for the configuration and Lua extension module structure, and for this documentation's layout.
 
 ## **License**
