@@ -48,11 +48,10 @@ impl MountList {
     where
         T: AsRef<Path>,
     {
-        let target = target.as_ref();
-        let mut targets = self.targets.borrow_mut();
-        if !targets.iter().any(|mount| mount == target) {
-            targets.push(target.to_path_buf());
-        }
+        // Each detach removes only the topmost mount at this path.
+        self.targets
+            .borrow_mut()
+            .push(target.as_ref().to_path_buf());
     }
 
     pub fn record_if_final<T>(&self, target: T, has_tmpfs: bool)
@@ -72,19 +71,9 @@ impl MountList {
     {
         let parent = parent.as_ref();
         let mut staged = self.staged.borrow_mut();
-        let mut committed = Vec::new();
-        staged.retain(|target| {
-            if target.starts_with(parent) {
-                committed.push(target.clone());
-                false
-            } else {
-                true
-            }
-        });
-        drop(staged);
-        for target in committed {
-            self.record(target);
-        }
+        self.targets
+            .borrow_mut()
+            .extend(staged.extract_if(.., |target| target.starts_with(parent)));
     }
 
     fn save(&self) -> Result<()> {

@@ -250,7 +250,7 @@ end
 | `gen-config`                | 用程序默认值覆盖配置：`KSU`、`false`、两个空数组；不会按平台选择 APatch 默认值。 |
 | `modules`                   | 扫描当前模块身份，按 ID 合并启动快照中的挂载状态、模式和规则，输出 JSON。        |
 | `version`                   | 以 JSON 输出版本。                                                               |
-| `emulated-soft-reboot`      | 为模拟软重启卸载已记录的挂载，供生命周期脚本调用。                               |
+| `emulated-soft-reboot`      | 模拟软重启时逐层卸载同一路径的挂载，保留卸载失败的记录以便重试。                 |
 | 无子命令                    | 执行完整挂载流程，由元模块启动脚本调用。                                         |
 
 `show-config` 的 `moduledir` 固定为 `/data/adb/modules`，`disable_umount` 是 `umount` 的反值；保存时同时提供两者则以 `umount` 为准。这些命令会先初始化运行环境并读取配置，`modules` 还需要有效的 `/data/adb/magic_mount/scan.ret`。

@@ -250,7 +250,7 @@ The installed entry point is `/data/adb/modules/magic_mount_rs/meta-mm`. Run it 
 | `gen-config`                | Overwrite configuration with program defaults: `KSU`, `false`, and two empty arrays. Does not select APatch defaults by platform. |
 | `modules`                   | Scan current module identities and merge mount status, modes, and rules from the startup snapshot by ID, then output JSON.        |
 | `version`                   | Output the version as JSON.                                                                                                       |
-| `emulated-soft-reboot`      | Unmount recorded mounts for an emulated soft reboot; used by lifecycle scripts.                                                   |
+| `emulated-soft-reboot`      | Detach each recorded mount layer during an emulated soft reboot and keep failed entries for retry.                                |
 | No subcommand               | Perform the full mount flow; invoked by the metamodule startup script.                                                            |
 
 In `show-config`, `moduledir` is fixed at `/data/adb/modules`, and `disable_umount` is the inverse of `umount`. When both unmount fields are supplied on save, `umount` takes precedence. These commands initialize the runtime and read configuration first. `modules` also requires a valid `/data/adb/magic_mount/scan.ret`.
