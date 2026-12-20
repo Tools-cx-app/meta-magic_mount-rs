@@ -104,7 +104,11 @@ fn report_rollback(success: bool, on_failure: impl FnOnce()) {
     }
 }
 
-fn mount_readonly(source: &Path, target: &Path, leaked_mounts: Option<&MountList>) -> Result<()> {
+pub(super) fn mount_readonly(
+    source: &Path,
+    target: &Path,
+    leaked_mounts: Option<&MountList>,
+) -> Result<()> {
     mount_bind(source, target)?;
     if let Err(error) = mount_remount(target, MountFlags::BIND | MountFlags::RDONLY, "") {
         let rollback = unmount(target, UnmountFlags::DETACH);

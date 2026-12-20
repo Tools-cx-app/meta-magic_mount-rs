@@ -419,6 +419,38 @@ fn directory_replace_discards_original_children_and_honors_descendant_rules() {
 }
 
 #[test]
+fn missing_source_aborts_direct_and_staged_file_mounts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let module = tmp.path().join("module");
+    let real = tmp.path().join("real");
+    let work = tmp.path().join("work");
+    for dir in [&module, &real, &work] {
+        fs::create_dir(dir).unwrap();
+    }
+    let source = module.join("hosts");
+    let target = real.join("hosts");
+    fs::write(&source, "module").unwrap();
+    fs::write(&target, "original").unwrap();
+    let mut root = Node::new_root("");
+    root.collect_filtered(&module, Path::new(""), &ModulePlan::default())
+        .unwrap();
+    fs::remove_file(&source).unwrap();
+
+    let list = tmp.path().join("mounts");
+    let mounts = MountList::new(&list).unwrap();
+    let mut direct = MagicMount::new(&root, &real, &work, false, false, &mounts);
+    let error = direct.do_mount().unwrap_err();
+    assert!(error.to_string().contains(target.to_str().unwrap()));
+    let mut staged = MagicMount::new(&root, &real, &work, true, false, &mounts);
+    let error = staged.mount_path(true).unwrap_err();
+    assert!(error.to_string().contains(target.to_str().unwrap()));
+    assert_eq!(fs::read_to_string(target).unwrap(), "original");
+    mounts.commit_staged_under(&real);
+    drop(mounts);
+    assert!(fs::read_to_string(list).unwrap().trim().is_empty());
+}
+
+#[test]
 fn test_ensure_dir_exists_success() {
     let tmp_dir = tempfile::tempdir().unwrap();
     let target_dir = tmp_dir.path().join("test");

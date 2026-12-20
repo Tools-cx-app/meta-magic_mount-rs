@@ -11,6 +11,7 @@ use rustix::mount::{
 };
 use rustix::path::Arg;
 
+use super::bind::mount_readonly;
 use super::mirror::{clone_symlink, mount_mirror, tmpfs_skeleton};
 use super::mount_list::MountList;
 use super::tree::{Node, NodeFileType};
@@ -91,6 +92,13 @@ impl MagicMount<'_> {
     }
 
     fn regular_file(&self) -> Result<()> {
+        let module_path = self
+            .node
+            .module_path
+            .as_deref()
+            .ok_or_else(|| Error::MountRootFile {
+                path: self.path.display().to_string(),
+            })?;
         let target = if self.has_tmpfs {
             fs::File::create(&self.work_dir_path)?;
             &self.work_dir_path
@@ -98,43 +106,24 @@ impl MagicMount<'_> {
             &self.path
         };
 
-        if self.node.module_path.is_none() {
-            return Err(Error::MountRootFile {
-                path: self.path.display().to_string(),
-            });
-        }
-
-        let module_path = &self.node.module_path.clone().unwrap();
-
         log::debug!(
             "mount module file {} -> {}",
             module_path.display(),
-            self.work_dir_path.display()
+            target.display()
         );
-
-        if mount_bind(module_path, target)
-            .with_context(|| {
-                format!(
-                    "mount module file {} -> {}",
-                    module_path.display(),
-                    self.work_dir_path.display(),
-                )
-            })
-            .is_ok()
-        {
-            self.mounts.record_if_final(&self.path, self.has_tmpfs);
-            if self.umount && !self.work_dir_path.starts_with("/mnt") {
-                send_unmountable(target);
-            }
+        let leaked_mounts = (!self.has_tmpfs).then_some(self.mounts);
+        mount_readonly(module_path, target, leaked_mounts).with_context(|| {
+            format!(
+                "mount module file {} -> {}",
+                module_path.display(),
+                target.display()
+            )
+        })?;
+        self.mounts.record_if_final(&self.path, self.has_tmpfs);
+        if self.umount && !self.work_dir_path.starts_with("/mnt") {
+            send_unmountable(target);
         }
-
-        // we should use MS_REMOUNT | MS_BIND | MS_xxx to change mount flags
-        if let Err(e) = mount_remount(target, MountFlags::RDONLY | MountFlags::BIND, "") {
-            log::warn!("make file {} ro: {e:#?}", target.display());
-        }
-
-        let mounted = MOUNTDED_FILES.load(std::sync::atomic::Ordering::Relaxed) + 1;
-        MOUNTDED_FILES.store(mounted, std::sync::atomic::Ordering::Relaxed);
+        MOUNTDED_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
@@ -212,30 +201,8 @@ impl MagicMount<'_> {
             log::debug!("dir {} is replaced", self.path.display());
         }
 
-        for (name, node) in &self.node.children {
-            if node.skip {
-                continue;
-            }
-
-            if let Err(e) = {
-                Self::new(
-                    node,
-                    &self.path,
-                    &self.work_dir_path,
-                    has_tmpfs,
-                    self.umount,
-                    self.mounts,
-                )
-                .do_mount()
-            }
-            .with_context(|| format!("magic mount {}/{name}", self.path.display()))
-            {
-                if has_tmpfs {
-                    return Err(e.into());
-                }
-
-                log::error!("mount child {}/{name} failed: {e:#?}", self.path.display());
-            }
+        for node in self.node.children.values() {
+            self.mount_child(node, has_tmpfs)?;
         }
 
         if tmpfs {
@@ -279,38 +246,33 @@ impl MagicMount<'_> {
 }
 
 impl MagicMount<'_> {
+    fn mount_child(&self, node: &Node, has_tmpfs: bool) -> Result<()> {
+        if node.skip {
+            return Ok(());
+        }
+        let mut child = Self::new(
+            node,
+            &self.path,
+            &self.work_dir_path,
+            has_tmpfs,
+            self.umount,
+            self.mounts,
+        );
+        child
+            .do_mount()
+            .with_context(|| format!("magic mount {}", child.path.display()))?;
+        Ok(())
+    }
+
     fn mount_path(&mut self, has_tmpfs: bool) -> Result<()> {
-        for entry in self.path.read_dir()?.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let result = {
-                if let Some(node) = self.node.children.remove(&name) {
-                    if node.skip {
-                        continue;
-                    }
-
-                    Self::new(
-                        &node,
-                        &self.path,
-                        &self.work_dir_path,
-                        has_tmpfs,
-                        self.umount,
-                        self.mounts,
-                    )
-                    .do_mount()
-                    .with_context(|| format!("magic mount {}/{name}", self.path.display()))
-                } else if has_tmpfs {
-                    mount_mirror(&self.path, &self.work_dir_path, &entry)
-                        .with_context(|| format!("mount mirror {}/{name}", self.path.display()))
-                } else {
-                    Ok(())
-                }
-            };
-
-            if let Err(e) = result {
-                if has_tmpfs {
-                    return Err(e.into());
-                }
-                log::error!("mount child {}/{name} failed: {e:#?}", self.path.display());
+        for entry in self.path.read_dir()? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(node) = self.node.children.remove(&name) {
+                self.mount_child(&node, has_tmpfs)?;
+            } else if has_tmpfs {
+                mount_mirror(&self.path, &self.work_dir_path, &entry)
+                    .with_context(|| format!("mount mirror {}/{name}", self.path.display()))?;
             }
         }
 

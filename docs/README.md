@@ -161,6 +161,8 @@ end
 3. 准备 tmpfs，执行 before bind，再执行 Magic Mount。
 4. Magic Mount 成功后，按文件名调用全部 `after()`；所有回调成功后才执行 after bind。
 
+模块文件绑定或只读重挂载失败时，Magic Mount 返回错误，不执行 `after()`。已完成的其他挂载不会自动回滚。
+
 before bind 的目标可能被后续 Magic Mount 覆盖。脚本加载、before、模块规则或挂载树准备错误会在挂载前终止。after 回调错误会取消该阶段的 bind 队列，不回滚已经完成的 Magic Mount；实际 bind 执行中途失败也不保证回滚整批操作。
 
 ### **API 2：指定模块的规则**

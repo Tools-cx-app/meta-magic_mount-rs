@@ -161,6 +161,8 @@ Execution order:
 3. Prepare tmpfs, execute before binds, and perform Magic Mount.
 4. After successful Magic Mount, call all `after()` callbacks in filename order. Execute after binds only if every callback succeeds.
 
+If binding a module file or remounting it read-only fails, Magic Mount returns an error and skips `after()`. Other completed mounts are not automatically rolled back.
+
 Magic Mount may cover a before bind target. Script loading, before, module rule, or tree preparation errors stop execution before mounting. An after callback error cancels that stage's bind queue without rolling back completed Magic Mount. A failure during bind execution does not guarantee rollback of the whole batch either.
 
 ### **API 2: rules for a specific module**
