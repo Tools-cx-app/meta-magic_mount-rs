@@ -169,6 +169,7 @@ impl Script<ApiV2> {
                         Ok(())
                     })?,
                 )?;
+                self.log.phase.set("load");
                 let result = self.callbacks.load.call::<()>(());
                 for name in ["mountpoints", "skip", "block", "remove", "replace"] {
                     self.lua.globals().raw_set(name, Value::Nil)?;

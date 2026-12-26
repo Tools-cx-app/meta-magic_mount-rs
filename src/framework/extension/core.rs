@@ -4,12 +4,14 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use mlua::{Lua, LuaOptions, StdLib, Table, Value, chunk::ChunkMode};
 
 use super::Extensions;
 use super::api::Api;
 use super::header::{Header, header};
+use super::logging::ScriptLog;
 use crate::framework::error::{Error, Result};
 
 fn script_error(path: &Path, phase: &'static str, module: Option<&str>, source: Error) -> Error {
@@ -24,6 +26,7 @@ fn script_error(path: &Path, phase: &'static str, module: Option<&str>, source: 
 pub(super) struct Script<A> {
     path: PathBuf,
     pub(super) lua: Lua,
+    pub(super) log: Rc<ScriptLog>,
     pub(super) callbacks: A,
 }
 
@@ -70,6 +73,7 @@ where
                 table.raw_set(key, value)
             })?,
         )?;
+        let log = ScriptLog::install(&lua, path, A::VERSION, module)?;
         lua.globals().set_metatable(Some(meta))?;
         lua.load(body)
             .set_name(format!("@{}", path.display()))
@@ -79,6 +83,7 @@ where
         Ok(Self {
             path: path.to_owned(),
             lua,
+            log,
             callbacks,
         })
     }

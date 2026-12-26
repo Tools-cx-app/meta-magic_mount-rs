@@ -4,6 +4,7 @@
 mod api;
 mod core;
 mod header;
+mod logging;
 
 use std::cell::RefCell;
 

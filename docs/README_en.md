@@ -233,6 +233,11 @@ end
 
 `skip()` does not end the current Lua callback; use `return` to leave early. It applies only to this boot. The module remains in query results as unmounted.
 
+### **Script logging**
+
+Both API 1 and API 2 provide `log.debug(message)`, `log.info(message)`, `log.warn(message)` and `log.error(message)` at the top level and in callbacks. Each takes one string. `log.error()` logs an error without stopping the script. `print(...)` converts its arguments to strings, separates them with tabs and logs at Info instead of writing to stdout.
+
+View the logs with `adb logcat -s MagicMount:D`. Each Lua entry includes the filename, API version, module ID (`-` for API 1) and phase (`loading` for top-level code, or `before`, `load` or `after` for callbacks). For example, `log.info("ready")` can produce `[Lua script=rules.lua api=2 module=example phase=load] ready`.
 ### **Runtime environment and migration**
 
 The global `moduledir` points to the modules root, `/data/adb/modules`, rather than the directory of the script's target module. Lua provides the base, `table`, `string`, `math`, and `utf8` libraries. It does not provide `os`, `io`, `package`, `debug`, file loaders, `rawset`, or `setmetatable`. Local scripts have no execution time or memory quotas.

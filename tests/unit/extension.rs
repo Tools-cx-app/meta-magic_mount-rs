@@ -21,6 +21,80 @@ fn mountpoints_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::P
 }
 
 #[test]
+fn lua_logging_tracks_the_calling_phase_and_preserves_print_arguments() {
+    use log::{Level, LevelFilter, Log, Metadata, Record};
+
+    thread_local! {
+        static RECORDS: RefCell<Vec<(Level, String)>> = const { RefCell::new(Vec::new()) };
+    }
+    struct Capture;
+    impl Log for Capture {
+        fn enabled(&self, metadata: &Metadata) -> bool {
+            metadata.target().ends_with("::extension::logging")
+        }
+
+        fn log(&self, record: &Record) {
+            if self.enabled(record.metadata()) {
+                RECORDS
+                    .with_borrow_mut(|logs| logs.push((record.level(), record.args().to_string())));
+            }
+        }
+
+        fn flush(&self) {}
+    }
+    log::set_logger(&Capture).unwrap();
+    log::set_max_level(LevelFilter::Debug);
+    let (root, _, scripts) = mountpoints_fixture();
+    fs::write(
+        scripts.join("hooks.lua"),
+        r#"API = 1
+local info, output = log.info, print
+log.debug('init')
+function before() info('start'); output() end
+function after() info('done'); output('finished') end
+"#,
+    )
+    .unwrap();
+    fs::write(
+        scripts.join("rules.lua"),
+        r#"API = 2
+MODULE = 'example'
+log.warn('checking')
+function load()
+    log.error('diagnostic')
+    print('模块', MODULE, 42, true, nil)
+    block('system/etc/test')
+end
+"#,
+    )
+    .unwrap();
+    let hooks = Extensions::load(&scripts, root.path()).unwrap();
+    hooks.bind_mounts(BindPhase::Before).unwrap();
+    let mut modules = scan_modules(root.path());
+    let plan = hooks.scan(&mut modules[0], &[]).unwrap();
+    assert!(plan.blocks(std::path::Path::new("system/etc/test")));
+    hooks.bind_mounts(BindPhase::After).unwrap();
+
+    let hooks = "[Lua script=hooks.lua api=1 module=-";
+    let rules = "[Lua script=rules.lua api=2 module=example";
+    assert_eq!(
+        RECORDS.take(),
+        [
+            (Level::Debug, format!("{hooks} phase=loading] init")),
+            (Level::Warn, format!("{rules} phase=loading] checking")),
+            (Level::Info, format!("{hooks} phase=before] start")),
+            (Level::Info, format!("{hooks} phase=before] ")),
+            (Level::Error, format!("{rules} phase=load] diagnostic")),
+            (
+                Level::Info,
+                format!("{rules} phase=load] 模块\texample\t42\ttrue\tnil")
+            ),
+            (Level::Info, format!("{hooks} phase=after] done")),
+            (Level::Info, format!("{hooks} phase=after] finished")),
+        ]
+    );
+}
+#[test]
 fn api2_mountpoints_lists_module_candidates_and_can_block_them() {
     let (root, module, scripts) = mountpoints_fixture();
     for path in [
@@ -481,6 +555,9 @@ fn headers_versions_constants_and_callbacks_are_checked() {
         "API = 2\nMODULE = 'example'\nfunction before() end\nfunction load() end",
         "API = 1\nfunction load() end",
         "API = 1\nfunction mountpoints() end",
+        "API = 1\nlog.info()",
+        "API = 1\nlog.warn(42)",
+        "API = 1\nlog.error('a', 'b')",
         "API = 1\nAPI = 2",
         "API = 1\nMODULE = 'example'",
         "API = 1\nrawset(_G, 'API', 2)",

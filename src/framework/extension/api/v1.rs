@@ -45,9 +45,9 @@ impl Script<ApiV1> {
         phase: BindPhase,
         commands: &mut Vec<BindMount>,
     ) -> Result<()> {
-        let (hook, stage) = match phase {
-            BindPhase::Before => (&self.callbacks.before, "API 1 before"),
-            BindPhase::After => (&self.callbacks.after, "API 1 after"),
+        let (hook, name, stage) = match phase {
+            BindPhase::Before => (&self.callbacks.before, "before", "API 1 before"),
+            BindPhase::After => (&self.callbacks.after, "after", "API 1 after"),
         };
         let Some(hook) = hook else { return Ok(()) };
         self.lua
@@ -65,6 +65,7 @@ impl Script<ApiV1> {
                     Ok(())
                 })?;
                 self.lua.globals().raw_set("bind_mount", bind)?;
+                self.log.phase.set(name);
                 let result = hook.call::<()>(());
                 self.lua.globals().raw_set("bind_mount", Value::Nil)?;
                 result

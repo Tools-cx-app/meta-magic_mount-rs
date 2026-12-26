@@ -233,6 +233,11 @@ end
 
 `skip()` 不会主动结束当前 Lua 回调，用 `return` 提前退出。它仅影响本次启动，模块仍保留在查询列表中，状态为未挂载。
 
+### **脚本日志**
+
+API 1 和 API 2 均可在脚本顶层及回调内调用 `log.debug(message)`、`log.info(message)`、`log.warn(message)` 和 `log.error(message)`。每次传入一个字符串；`log.error()` 只记录错误，不中断脚本。`print(...)` 将参数转换为字符串，以制表符分隔，按 Info 级别记录，不再写入标准输出。
+
+使用 `adb logcat -s MagicMount:D` 查看日志。每条 Lua 日志包含脚本文件名、API 版本、模块 ID（API 1 为 `-`）和执行阶段（`loading` 表示脚本顶层，回调为 `before`、`load` 或 `after`）。例如，`log.info("ready")` 可输出 `[Lua script=rules.lua api=2 module=example phase=load] ready`。
 ### **运行环境与迁移**
 
 全局变量 `moduledir` 指向模块根目录 `/data/adb/modules`，不是当前脚本对应模块的目录。Lua 提供基础库以及 `table`、`string`、`math`、`utf8`，不提供 `os`、`io`、`package`、`debug`、文件加载器、`rawset` 和 `setmetatable`。本地脚本没有执行时间或内存配额。
