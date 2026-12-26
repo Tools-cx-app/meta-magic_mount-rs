@@ -384,6 +384,7 @@ logcat -d -s MagicMount
 - [5ec1cff/KernelSU](https://github.com/5ec1cff/KernelSU/blob/52f1f575ce2bd0ca46ebf644fd00a838af9f344e/userspace/ksud/src/magic_mount.rs): исходная реализация Magic Mount.
 - [YuzakiKokuban](https://github.com/YuzakiKokuban): улучшения WebUI.
 - [maxsteeel/NoMount](https://github.com/maxsteeel/nomount/blob/master/module/common.sh): пример реализации обнаружения циклической перезагрузки и защиты от неё.
+- [KernelSU2/ksu_props](https://github.com/KernelSU2/ksu_props): чтение системных свойств Android для функций Lua `getprop()` и `sdk()`.
 - [shadow3aaa/fas-rs](https://github.com/shadow3aaa/fas-rs): ориентир для структуры модулей конфигурации и расширений Lua, а также оформления этой документации.
 
 ## **Лицензия**

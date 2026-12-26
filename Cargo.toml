@@ -72,6 +72,7 @@ codegen-backend = "cranelift"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15.1"
+prop-rs-android = { git = "https://github.com/KernelSU2/ksu_props", rev = "f5c0e7385634e417092aee53611d9447033045de" }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 env_logger = "0.11.11"

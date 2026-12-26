@@ -384,6 +384,7 @@ When reporting a problem, include device and root platform details, the version,
 - [5ec1cff/KernelSU](https://github.com/5ec1cff/KernelSU/blob/52f1f575ce2bd0ca46ebf644fd00a838af9f344e/userspace/ksud/src/magic_mount.rs): original Magic Mount implementation.
 - [YuzakiKokuban](https://github.com/YuzakiKokuban): WebUI improvements.
 - [maxsteeel/NoMount](https://github.com/maxsteeel/nomount/blob/master/module/common.sh): reference for bootloop detection and protection.
+- [KernelSU2/ksu_props](https://github.com/KernelSU2/ksu_props): Android system property access for Lua's `getprop()` and `sdk()`.
 - [shadow3aaa/fas-rs](https://github.com/shadow3aaa/fas-rs): reference for the configuration and Lua extension module structure, and for this documentation's layout.
 
 ## **License**

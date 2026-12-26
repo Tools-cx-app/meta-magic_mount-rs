@@ -384,6 +384,7 @@ logcat -d -s MagicMount
 - [5ec1cff/KernelSU](https://github.com/5ec1cff/KernelSU/blob/52f1f575ce2bd0ca46ebf644fd00a838af9f344e/userspace/ksud/src/magic_mount.rs)：Magic Mount 原始实现。
 - [YuzakiKokuban](https://github.com/YuzakiKokuban)：WebUI 改进。
 - [maxsteeel/NoMount](https://github.com/maxsteeel/nomount/blob/master/module/common.sh)：启动循环检测与保护机制参考。
+- [KernelSU2/ksu_props](https://github.com/KernelSU2/ksu_props)：为 Lua 的 `getprop()` 和 `sdk()` 提供 Android 系统属性读取支持。
 - [shadow3aaa/fas-rs](https://github.com/shadow3aaa/fas-rs)：配置与 Lua 扩展的模块结构参考，以及本文档的排版参考。
 
 ## **许可证**
