@@ -5,14 +5,16 @@
 
 import { ref } from "vue";
 import type { Module } from "../types";
+import i18n from "../../locales";
 import { API } from "../api";
 import { uiStore } from "./uiStore";
 import { module_id } from "../constants";
 
 const modules = ref<Module[]>([]);
 const loading = ref(false);
+const loadError = ref(false);
 let pendingLoad: Promise<void> | null = null;
-let hasLoaded = false;
+const hasLoaded = ref(false);
 
 async function loadModules() {
   if (pendingLoad) {
@@ -24,9 +26,11 @@ async function loadModules() {
     try {
       const data = await API.scanModules();
       modules.value = [...data];
-      hasLoaded = true;
+      hasLoaded.value = true;
+      loadError.value = false;
     } catch {
-      uiStore.showToast("Failed to scan modules");
+      loadError.value = true;
+      uiStore.showToast(i18n.global.t("modules.scanError"));
     } finally {
       loading.value = false;
       pendingLoad = null;
@@ -37,7 +41,7 @@ async function loadModules() {
 }
 
 function ensureModulesLoaded() {
-  if (hasLoaded) {
+  if (hasLoaded.value) {
     return Promise.resolve();
   }
 
@@ -48,11 +52,14 @@ export const moduleStore = {
   get modules() {
     return modules.value.filter((module) => module.id != module_id);
   },
+  get loadError() {
+    return loadError.value;
+  },
   get loading() {
     return loading.value;
   },
   get hasLoaded() {
-    return hasLoaded;
+    return hasLoaded.value;
   },
   ensureModulesLoaded,
   loadModules,

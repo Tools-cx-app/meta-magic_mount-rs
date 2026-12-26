@@ -36,7 +36,7 @@ Magic Mount Metamodule（mmrs）是使用 Rust 实现的 Magic Mount 元模块�
 - **自定义分区**：使用 `partitions` 扩展传统目录布局，使用 `extra_mount` 挂载模块顶层的分区目录。
 - **目录规则**：通过 `.replace` 替换目录，通过 `.remove` 隐藏目录。
 - **Lua 扩展**：在 Magic Mount 前后排队执行 bind mount，或为指定模块设置跳过、排除、替换和隐藏规则。
-- **WebUI**：提供 MiuiX 与 MD3 两种主题，可查看模块挂载状态、编辑配置并保存。
+- **WebUI**：手机上提供 MiuiX 与 MD3 两种主题。BakaSU 在手表本机打开 WebUI 时会自动进入 Wear 界面，左右滑动切换状态、配置、模块和关于。手机远程管理手表或管理器不支持检测时，仍显示手机界面。两种界面共用一个安装包。
 
 ## **安装与使用**
 
@@ -56,7 +56,7 @@ Magic Mount Metamodule（mmrs）是使用 Rust 实现的 Magic Mount 元模块�
 
 ## **自定义配置**
 
-推荐通过 WebUI 配置页修改，也可以直接编辑 TOML 文件。MiuiX 与 MD3 均支持添加和删除 `partitions`、`extra_mount` 条目；分区是否满足文件系统条件由后端检查。
+推荐通过 WebUI 配置页修改，也可以直接编辑 TOML 文件。MiuiX、MD3 和 Wear 均支持添加和删除 `partitions`、`extra_mount` 条目；分区是否满足文件系统条件由后端检查。
 
 ### **配置示例**
 
@@ -354,6 +354,8 @@ pnpm run lint
 pnpm run typecheck
 pnpm run build
 ```
+
+使用 Chromium 测试手表界面时，可先运行 `pnpm exec playwright install chromium`，或将 `CHROME_PATH` 设为本机 Chrome 的可执行文件路径，再运行 `pnpm run test:wear`。测试使用模拟数据。
 
 仅调试前端可用 `pnpm run dev`，开发模式使用模拟 API。独立前端构建默认将模块 ID 设为 `test`，安装包应通过 `cargo xtask build` 构建，以注入正确 ID。
 
