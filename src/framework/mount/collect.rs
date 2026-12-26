@@ -211,7 +211,7 @@ pub(in crate::framework) fn collect_module_mountpoints(
     Ok(paths)
 }
 
-fn read_blocklist(modules_dir: &Path) -> FxHashSet<String> {
+pub(in crate::framework) fn read_blocklist(modules_dir: &Path) -> FxHashSet<String> {
     let path = modules_dir.join(env!("MODULE_ID")).join("metainstall.sh");
     let script = match fs::read_to_string(&path) {
         Ok(script) => script,
@@ -235,41 +235,34 @@ fn read_blocklist(modules_dir: &Path) -> FxHashSet<String> {
 }
 
 /// Applies a module's rules before merging its contribution into the shared tree.
-pub fn collect_module_files(
-    modules_dir: &Path,
-    modules: &mut [AppModule],
-    extra_partitions: &[String],
-    extra_mount: &[String],
-    hooks: &Extensions,
-) -> Result<Option<Node>> {
-    let blocklist = read_blocklist(modules_dir);
+pub fn collect_module_files(modules: &mut [AppModule], hooks: &Extensions) -> Result<Option<Node>> {
+    let environment = &hooks.environment;
     let mut root = Node::new_root("");
     let mut removals = Vec::new();
     let mut has_file = false;
-    modules.sort_by(|a, b| a.id.cmp(&b.id));
     for module in modules {
-        if blocklist.contains(&module.id) {
+        if environment.blocklist.contains(&module.info.id) {
             log::info!(
                 "Skipping module '{}': listed in metainstall.sh BLOCKLIST",
-                module.id
+                module.info.id
             );
             module.skip_mount();
             continue;
         }
-        if !module.scan_allowed() {
+        if !module.info.scan_allowed() {
             continue;
         }
-        let plan = hooks.scan(module, extra_mount)?;
+        let plan = hooks.scan(module)?;
         if plan.skip {
             continue;
         }
         let contribution =
-            collect_contribution(module.mount_path(), &plan, extra_mount).map_err(|source| {
-                Error::ModuleRules {
-                    module: module.id.clone(),
+            collect_contribution(module.mount_path(), &plan, &environment.extra_mount).map_err(
+                |source| Error::ModuleRules {
+                    module: module.info.id.clone(),
                     source: Box::new(source),
-                }
-            })?;
+                },
+            )?;
         let mounted = contribution.has_content() || !plan.removed.is_empty();
         module.set_mount_state(mounted);
         has_file |= mounted;
@@ -304,55 +297,17 @@ pub fn collect_module_files(
         .unwrap_or_else(|| Node::new_root("system"));
 
     if has_file {
-        const BUILTIN_PARTITIONS: [(&str, bool); 4] = [
-            ("vendor", true),
-            ("system_ext", true),
-            ("product", true),
-            ("odm", false),
-        ];
-
-        for (partition, require_symlink) in BUILTIN_PARTITIONS {
-            let path_of_root = Path::new("/").join(partition);
-            let path_of_system = Path::new("/system").join(partition);
-            if path_of_root.is_dir() && (!require_symlink || path_of_system.is_symlink()) {
-                let name = partition.to_string();
-                if let Some(node) = system.children.remove(&name) {
-                    match root.children.entry(name) {
-                        Entry::Occupied(mut entry) => merge_nodes(entry.get_mut(), node),
-                        Entry::Vacant(entry) => {
-                            entry.insert(node);
-                        }
+        for partition in &environment.partitions {
+            if let Some(node) = system.children.remove(partition) {
+                log::debug!("attach partition '{partition}' to root");
+                match root.children.entry(partition.clone()) {
+                    Entry::Occupied(mut entry) => merge_nodes(entry.get_mut(), node),
+                    Entry::Vacant(entry) => {
+                        entry.insert(node);
                     }
                 }
             }
         }
-
-        for partition in extra_partitions {
-            if BUILTIN_PARTITIONS.iter().any(|(p, _)| p == partition) {
-                continue;
-            }
-            if partition == "system" {
-                continue;
-            }
-
-            let path_of_root = Path::new("/").join(partition);
-            let path_of_system = Path::new("/system").join(partition);
-            let require_symlink = false;
-
-            if path_of_root.is_dir() && (!require_symlink || path_of_system.is_symlink()) {
-                let name = partition.clone();
-                if let Some(node) = system.children.remove(&name) {
-                    log::debug!("attach extra partition '{name}' to root");
-                    match root.children.entry(name) {
-                        Entry::Occupied(mut entry) => merge_nodes(entry.get_mut(), node),
-                        Entry::Vacant(entry) => {
-                            entry.insert(node);
-                        }
-                    }
-                }
-            }
-        }
-
         root.children.insert("system".to_string(), system);
         Ok(Some(root))
     } else {

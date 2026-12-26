@@ -11,7 +11,7 @@ where
 {
     let mut modules = scan_modules(module_dir);
     for module in &mut modules {
-        let mounted = module.scan_allowed
+        let mounted = module.info.scan_allowed()
             && std::iter::once("system")
                 .chain(extra.iter().map(String::as_str))
                 .any(|partition| module.mount_path().join(partition).is_dir());
@@ -96,22 +96,22 @@ fn test_list_modules_integration() {
 
     let result = list_modules(module_dir, &["vendor".to_string()]);
     assert_eq!(result.len(), 5);
-    assert_eq!(result[0].id, "test1");
-    assert_eq!(result[1].id, "test2");
-    assert_eq!(result[2].id, "test3");
-    assert_eq!(result[3].id, "test5");
-    assert_eq!(result[4].id, "test6");
+    assert_eq!(result[0].info.id, "test1");
+    assert_eq!(result[1].info.id, "test2");
+    assert_eq!(result[2].info.id, "test3");
+    assert_eq!(result[3].info.id, "test5");
+    assert_eq!(result[4].info.id, "test6");
     assert!(result[0].is_mounted);
-    assert!(result[0].enabled);
+    assert!(result[0].info.enabled);
     assert_eq!(result[0].mode, "magic");
     assert!(!result[1].is_mounted);
-    assert!(!result[1].enabled);
+    assert!(!result[1].info.enabled);
     assert_eq!(result[1].mode, "ignore");
     assert!(!result[2].is_mounted);
-    assert!(result[2].enabled);
+    assert!(result[2].info.enabled);
     assert_eq!(result[2].mode, "ignore");
     assert!(!result[3].is_mounted);
-    assert!(result[3].enabled);
+    assert!(result[3].info.enabled);
     assert_eq!(result[3].mode, "ignore");
     assert!(result[4].is_mounted);
     assert_eq!(result[4].mode, "magic");
@@ -140,9 +140,15 @@ fn modules_status_preserves_lua_snapshot_by_id() {
     )
     .unwrap();
     let mut boot_modules = list_modules(root.path(), &[]);
-    let hooks = crate::framework::extension::Extensions::load(&hooks_dir, root.path()).unwrap();
-    crate::framework::mount::collect_module_files(root.path(), &mut boot_modules, &[], &[], &hooks)
-        .unwrap();
+    let hooks = crate::framework::extension::Extensions::fixture(
+        &hooks_dir,
+        root.path(),
+        &boot_modules,
+        &[],
+        &[],
+    )
+    .unwrap();
+    crate::framework::mount::collect_module_files(&mut boot_modules, &hooks).unwrap();
     let snapshot = root.path().join("scan.ret");
     fs::write(&snapshot, serde_json::to_vec(&boot_modules).unwrap()).unwrap();
 
@@ -161,20 +167,26 @@ fn modules_status_preserves_lua_snapshot_by_id() {
     .unwrap();
 
     let shown = show_modules(list_modules(root.path(), &[]), &snapshot).unwrap();
-    let skipped = shown.iter().find(|module| module.id == "skipped").unwrap();
+    let skipped = shown
+        .iter()
+        .find(|module| module.info.id == "skipped")
+        .unwrap();
     assert!(!skipped.is_mounted);
     assert_eq!(skipped.mode, "ignore");
     assert_eq!(skipped.rules.default_mode, "ignore");
-    assert!(skipped.enabled);
-    let mounted = shown.iter().find(|module| module.id == "mounted").unwrap();
+    assert!(skipped.info.enabled);
+    let mounted = shown
+        .iter()
+        .find(|module| module.info.id == "mounted")
+        .unwrap();
     assert!(mounted.is_mounted);
     assert_eq!(mounted.mode, "magic");
     assert_eq!(mounted.rules.default_mode, "magic");
-    assert_eq!(mounted.name, "Renamed Module");
-    assert!(!mounted.enabled);
+    assert_eq!(mounted.info.name, "Renamed Module");
+    assert!(!mounted.info.enabled);
     let new_module = shown
         .iter()
-        .find(|module| module.id == "new_module")
+        .find(|module| module.info.id == "new_module")
         .unwrap();
     assert!(!new_module.is_mounted);
     assert_eq!(new_module.mode, "ignore");

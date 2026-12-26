@@ -6,6 +6,28 @@ use std::fs;
 use super::*;
 use crate::framework::{mount::collect_module_files, scanner::scan_modules};
 
+impl Extensions {
+    pub(in crate::framework) fn fixture(
+        directory: &std::path::Path,
+        module_dir: &std::path::Path,
+        modules: &[AppModule],
+        partitions: &[String],
+        extra_mount: &[String],
+    ) -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        for name in partitions.iter().chain(extra_mount) {
+            fs::create_dir_all(root.path().join(name))?;
+        }
+        let config = crate::framework::config::Config {
+            partitions: partitions.to_vec(),
+            extra_mount: extra_mount.to_vec(),
+            ..Default::default()
+        };
+        let environment = Environment::new(module_dir, modules, config, root.path(), None);
+        Self::load(directory, module_dir, environment)
+    }
+}
+
 fn mountpoints_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let module = root.path().join("different-directory");
@@ -18,6 +40,154 @@ fn mountpoints_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::P
     let scripts = root.path().join("lua");
     fs::create_dir(&scripts).unwrap();
     (root, module, scripts)
+}
+
+#[test]
+fn environment_queries_share_boot_inputs_without_sharing_lua_tables() {
+    use crate::framework::config::Config;
+    use std::os::unix::fs::symlink;
+
+    let (root, module, scripts) = mountpoints_fixture();
+    for (id, marker) in [
+        ("blocked", None),
+        ("disabled", Some("disable")),
+        ("pending", Some("remove")),
+        ("skipped", Some("skip_mount")),
+    ] {
+        let dir = root.path().join(id);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("module.prop"),
+            format!("id={id}\nname={id}\nversion=2\nauthor=test\ndescription=test\n"),
+        )
+        .unwrap();
+        if let Some(marker) = marker {
+            fs::write(dir.join(marker), "").unwrap();
+        }
+    }
+    let installer = root.path().join(env!("MODULE_ID"));
+    fs::create_dir(&installer).unwrap();
+    let blocklist = installer.join("metainstall.sh");
+    fs::write(&blocklist, "BLOCKLIST='blocked'").unwrap();
+    let device = tempfile::tempdir().unwrap();
+    for path in [
+        "system",
+        "vendor",
+        "product",
+        "odm",
+        "custom",
+        "extra",
+        "ineligible",
+    ] {
+        fs::create_dir(device.path().join(path)).unwrap();
+    }
+    symlink("../vendor", device.path().join("system/vendor")).unwrap();
+    symlink("missing", device.path().join("system/ineligible")).unwrap();
+    let config = Config {
+        mountsource: "custom_source".into(),
+        partitions: ["custom", "custom", "product", "absent", ".."]
+            .map(String::from)
+            .into(),
+        extra_mount: ["extra", "extra", "ineligible"].map(String::from).into(),
+        umount: true,
+    };
+    let mut modules = scan_modules(root.path());
+    let env = Environment::new(root.path(), &modules, config, device.path(), Some("APatch"));
+    fs::write(scripts.join("10-hooks.lua"), r#"API = 1
+assert(framework() == 'APatch' and mountsource() == 'custom_source')
+assert(current_module() == nil)
+local ids = modules()
+assert(table.concat(ids, ',') == 'blocked,disabled,example,pending,skipped')
+ids[1] = 'changed'
+assert(modules()[1] == 'blocked')
+assert(installed('disabled') and not enabled('disabled') and module_info('disabled').disabled)
+assert(installed('pending') and not enabled('pending') and module_info('pending').remove)
+assert(enabled('skipped') and module_info('skipped').skip_mount and not module_info('skipped').mountable)
+assert(enabled('blocked') and module_info('blocked').blocklisted and not module_info('blocked').mountable)
+assert(not installed('absent') and not enabled('absent'))
+assert(module_info('absent') == nil and module_path('../example') == nil)
+assert(module_path('example') == moduledir .. '/different-directory')
+assert(not installed('different-directory'))
+local info = module_info('example')
+info.name = 'changed'
+assert(module_info('example').name == 'Example')
+local cfg = config()
+assert(cfg.umount and cfg.mountsource == mountsource() and #cfg.extra_mount == 3)
+cfg.partitions[1] = 'changed'
+cfg.extra_mount[1] = 'changed'
+assert(config().partitions[1] == 'custom' and config().extra_mount[1] == 'extra')
+function before()
+    assert(table.concat(partitions(), ',') == 'system,vendor,odm,custom')
+    assert(table.concat(extra_mounts(), ',') == 'extra')
+    assert(has_partition('system') and has_partition('custom') and has_partition('extra'))
+    assert(not has_partition('product') and not has_partition('absent') and not has_partition('ineligible'))
+end
+function after()
+    assert(module_info('example').mountable and module_info('blocked').blocklisted)
+end
+"#).unwrap();
+    fs::write(
+        scripts.join("20-rules.lua"),
+        r#"API = 2
+MODULE = 'example'
+local saved = current_module
+assert(saved().id == MODULE and saved().version == '1')
+function load()
+    local info = saved()
+    assert(info.author == 'test' and info.description == 'test' and info.name == 'Example')
+    assert(info.source_path == module_path(MODULE) and info.enabled and info.mountable)
+    info.enabled = false
+    assert(current_module().enabled and config().umount and framework() == 'APatch')
+    if enabled('skipped') and has_partition('extra') then block('extra/hidden') end
+end
+"#,
+    )
+    .unwrap();
+    fs::write(
+        scripts.join("30-blocked.lua"),
+        "API = 2\nMODULE = 'blocked'\nfunction load() error('unexpected load') end",
+    )
+    .unwrap();
+    fs::write(scripts.join("40-absent.lua"), "API = 2\nMODULE = 'absent'\nassert(current_module() == nil)\nfunction load() error('unexpected load') end").unwrap();
+    fs::create_dir_all(module.join("extra")).unwrap();
+    fs::write(module.join("extra/hidden"), "x").unwrap();
+    fs::write(module.join("extra/kept"), "y").unwrap();
+    fs::create_dir_all(module.join("system/custom")).unwrap();
+    fs::write(module.join("system/custom/file"), "z").unwrap();
+    // Collection must use the same eligibility snapshot even after inputs change.
+    fs::write(blocklist, "BLOCKLIST='example'").unwrap();
+    fs::write(module.join("disable"), "").unwrap();
+    fs::remove_dir(device.path().join("custom")).unwrap();
+    let hooks = Extensions::load(&scripts, root.path(), env).unwrap();
+    hooks.bind_mounts(BindPhase::Before).unwrap();
+    let tree = collect_module_files(&mut modules, &hooks).unwrap().unwrap();
+    assert!(tree.children["custom"].children.contains_key("file"));
+    assert!(tree.children["extra"].children.contains_key("kept"));
+    assert!(!tree.children["extra"].children.contains_key("hidden"));
+    hooks.bind_mounts(BindPhase::After).unwrap();
+}
+
+#[test]
+fn system_queries_are_read_only_and_validate_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("system.lua"), format!(r#"API = 1
+assert(version() == '{}' and arch() == '{}')
+assert(framework() == nil and #modules() == 0)
+assert(getprop('ro.serialno') == nil and getprop('ro.build.version.sdk\000x') == nil)
+assert(sdk() == tonumber(getprop('ro.build.version.sdk')))
+local release = kernel()
+assert(release == nil or (type(release) == 'string' and not release:find('\n')))
+assert(os == nil and io == nil and setprop == nil)
+for _, query in ipairs({{sdk, arch, kernel, framework, version, modules, current_module, partitions, extra_mounts, config, mountsource}}) do
+    assert(not pcall(query, nil))
+end
+for _, lookup in ipairs({{getprop, module_info, module_path, enabled, installed, has_partition}}) do
+    assert(not pcall(lookup) and not pcall(lookup, 42) and not pcall(lookup, 'x', 'y'))
+end
+function before() assert(kernel() == release and sdk() == tonumber(getprop('ro.build.version.sdk'))) end
+"#, env!("CARGO_PKG_VERSION"), std::env::consts::ARCH)).unwrap();
+    let hooks = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
+    hooks.bind_mounts(BindPhase::Before).unwrap();
 }
 
 #[test]
@@ -68,10 +238,10 @@ end
 "#,
     )
     .unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
-    hooks.bind_mounts(BindPhase::Before).unwrap();
     let mut modules = scan_modules(root.path());
-    let plan = hooks.scan(&mut modules[0], &[]).unwrap();
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    hooks.bind_mounts(BindPhase::Before).unwrap();
+    let plan = hooks.scan(&mut modules[0]).unwrap();
     assert!(plan.blocks(std::path::Path::new("system/etc/test")));
     hooks.bind_mounts(BindPhase::After).unwrap();
 
@@ -146,17 +316,16 @@ end
 "#,
     )
     .unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    let tree = collect_module_files(
+    let hooks = Extensions::fixture(
+        &scripts,
         root.path(),
-        &mut modules,
+        &modules,
         &[],
         &["my_product".into(), "my_product".into()],
-        &hooks,
     )
-    .unwrap()
     .unwrap();
+    let tree = collect_module_files(&mut modules, &hooks).unwrap().unwrap();
     assert!(
         !tree.children["system"].children["etc"]
             .children
@@ -216,7 +385,8 @@ end
 "#,
     )
     .unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
+    let mut modules = scan_modules(root.path());
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
     let first = &hooks.module_scripts["example"][0];
     first
         .lua
@@ -231,9 +401,8 @@ end
                 .unwrap(),
         )
         .unwrap();
-    let mut modules = scan_modules(root.path());
     assert!(
-        collect_module_files(root.path(), &mut modules, &[], &[], &hooks)
+        collect_module_files(&mut modules, &hooks)
             .unwrap()
             .is_none()
     );
@@ -281,10 +450,11 @@ end
     )
     .unwrap();
     for extra_mount in [vec![], vec!["my_product".into()]] {
-        let hooks = Extensions::load(&scripts, root.path()).unwrap();
         let mut modules = scan_modules(root.path());
+        let hooks =
+            Extensions::fixture(&scripts, root.path(), &modules, &[], &extra_mount).unwrap();
         assert!(
-            collect_module_files(root.path(), &mut modules, &[], &extra_mount, &hooks)
+            collect_module_files(&mut modules, &hooks)
                 .unwrap()
                 .is_none()
         );
@@ -297,9 +467,9 @@ fn api2_mountpoints_errors_include_context_and_clean_up_scoped_functions() {
     let (root, _, scripts) = mountpoints_fixture();
     let path = scripts.join("rules.lua");
     fs::write(&path, "API = 2\nMODULE = 'example'\nfunction load() saved_mountpoints = mountpoints; mountpoints(nil) end").unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    let error = collect_module_files(root.path(), &mut modules, &[], &[], &hooks).unwrap_err();
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    let error = collect_module_files(&mut modules, &hooks).unwrap_err();
     let message = format!("{error:#}");
     assert!(message.contains(&path.display().to_string()), "{message}");
     assert!(message.contains("example"), "{message}");
@@ -329,7 +499,7 @@ global bind_mount
 global function before() bind_mount('/source', '/target') end",
     )
     .unwrap();
-    let extensions = Extensions::load(dir.path(), dir.path()).unwrap();
+    let extensions = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
     assert_eq!(
         extensions.bind_mounts(BindPhase::Before).unwrap(),
         [BindMount {
@@ -359,9 +529,9 @@ fn api2_skip_runs_before_module_content_scan() {
     )
     .unwrap();
     let mut modules = scan_modules(root.path());
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
     assert!(
-        collect_module_files(root.path(), &mut modules, &[], &[], &hooks)
+        collect_module_files(&mut modules, &hooks)
             .unwrap()
             .is_none()
     );
@@ -401,7 +571,7 @@ API = 1
     "#,
     )
     .unwrap();
-    let extensions = Extensions::load(dir.path(), dir.path()).unwrap();
+    let extensions = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
     extensions.bind_mounts(BindPhase::Before).unwrap();
     assert_eq!(
         extensions.bind_mounts(BindPhase::After).unwrap(),
@@ -442,7 +612,7 @@ fn directory_ignores_non_lua_nested_symlink_and_legacy_files() {
         "API = 1\nfunction after() bind_mount('/valid', '/target') end",
     )
     .unwrap();
-    let extensions = Extensions::load(&dir, root.path()).unwrap();
+    let extensions = Extensions::fixture(&dir, root.path(), &[], &[], &[]).unwrap();
     assert_eq!(
         extensions.bind_mounts(BindPhase::After).unwrap(),
         vec![BindMount {
@@ -450,13 +620,16 @@ fn directory_ignores_non_lua_nested_symlink_and_legacy_files() {
             target: "/target".into()
         }]
     );
-    assert!(Extensions::load(&root.path().join("custom.lua"), root.path()).is_err());
+    assert!(
+        Extensions::fixture(&root.path().join("custom.lua"), root.path(), &[], &[], &[]).is_err()
+    );
 }
 
 #[test]
 fn missing_directory_is_optional_but_invalid_scripts_report_path() {
     let dir = tempfile::tempdir().unwrap();
-    let extensions = Extensions::load(&dir.path().join("missing"), dir.path()).unwrap();
+    let extensions =
+        Extensions::fixture(&dir.path().join("missing"), dir.path(), &[], &[], &[]).unwrap();
     assert!(
         extensions
             .bind_mounts(BindPhase::Before)
@@ -466,10 +639,12 @@ fn missing_directory_is_optional_but_invalid_scripts_report_path() {
     assert!(extensions.bind_mounts(BindPhase::After).unwrap().is_empty());
     let path = dir.path().join("broken.lua");
     fs::write(&path, "API = 1\nfunction before(").unwrap();
-    let error = Extensions::load(dir.path(), dir.path()).err().unwrap();
+    let error = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[])
+        .err()
+        .unwrap();
     assert!(format!("{error:#}").contains(&path.display().to_string()));
     fs::write(&path, "API = 1\nbefore = false").unwrap();
-    assert!(Extensions::load(dir.path(), dir.path()).is_err());
+    assert!(Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).is_err());
 }
 
 #[test]
@@ -494,7 +669,7 @@ fn hook_errors_cancel_stage_and_identify_script() {
         "API = 1\nfunction after() ignore('/source') end",
     ] {
         fs::write(&path, body).unwrap();
-        let extensions = Extensions::load(dir.path(), dir.path()).unwrap();
+        let extensions = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
         let error = extensions.bind_mounts(BindPhase::After).unwrap_err();
         assert!(
             format!("{error:#}").contains(&path.display().to_string()),
@@ -506,7 +681,7 @@ fn hook_errors_cancel_stage_and_identify_script() {
         "API = 1\nfunction before() block('system/etc/a') end",
     )
     .unwrap();
-    let extensions = Extensions::load(dir.path(), dir.path()).unwrap();
+    let extensions = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
     let error = extensions.bind_mounts(BindPhase::Before).unwrap_err();
     assert!(format!("{error:#}").contains(&path.display().to_string()));
 }
@@ -526,7 +701,7 @@ API = 1
     "#,
     )
     .unwrap();
-    let extensions = Extensions::load(dir.path(), dir.path()).unwrap();
+    let extensions = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
     extensions.bind_mounts(BindPhase::Before).unwrap();
     assert_eq!(
         extensions.bind_mounts(BindPhase::After).unwrap(),
@@ -566,7 +741,7 @@ fn headers_versions_constants_and_callbacks_are_checked() {
         "API = 2\nMODULE = 'example'\nmountpoints()\nfunction load() end",
     ] {
         fs::write(&path, content).unwrap();
-        let error = Extensions::load(dir.path(), dir.path())
+        let error = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[])
             .err()
             .unwrap_or_else(|| panic!("accepted invalid script: {content}"));
         assert!(format!("{error:#}").contains(&path.display().to_string()));
@@ -576,7 +751,7 @@ fn headers_versions_constants_and_callbacks_are_checked() {
         "--[=[\nAPI = 999\n]=]\nAPI = 1\n-- comment\nfunction before() assert(API == 1) end",
     )
     .unwrap();
-    Extensions::load(dir.path(), dir.path())
+    Extensions::fixture(dir.path(), dir.path(), &[], &[], &[])
         .unwrap()
         .bind_mounts(BindPhase::Before)
         .unwrap();
@@ -585,8 +760,8 @@ fn headers_versions_constants_and_callbacks_are_checked() {
 #[test]
 fn api1_collects_separate_before_and_after_queues() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("hooks.lua"), "API = 1\nfunction before() bind_mount('/before', '/target') end\nfunction after() assert(bind == nil and skip == nil and modules == nil); bind_mount('/after', '/target') end").unwrap();
-    let extensions = Extensions::load(dir.path(), dir.path()).unwrap();
+    fs::write(dir.path().join("hooks.lua"), "API = 1\nfunction before() bind_mount('/before', '/target') end\nfunction after() assert(bind == nil and skip == nil and type(modules) == 'function'); bind_mount('/after', '/target') end").unwrap();
+    let extensions = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
     assert_eq!(
         extensions.bind_mounts(BindPhase::Before).unwrap()[0].source,
         "/before"
@@ -636,10 +811,9 @@ fn api2_validates_path_arguments_and_only_runs_for_eligible_modules() {
             format!("API = 2\nMODULE = 'example'\nfunction load() {body} end"),
         )
         .unwrap();
-        let extensions = Extensions::load(&scripts, root.path()).unwrap();
         let mut modules = scan_modules(root.path());
-        let error =
-            collect_module_files(root.path(), &mut modules, &[], &[], &extensions).unwrap_err();
+        let extensions = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+        let error = collect_module_files(&mut modules, &extensions).unwrap_err();
         assert!(
             format!("{error:#}").contains(&path.display().to_string()),
             "{body}: {error:#}"
@@ -652,10 +826,10 @@ fn api2_validates_path_arguments_and_only_runs_for_eligible_modules() {
     .unwrap();
     for marker in ["disable", "remove", "skip_mount"] {
         fs::write(module.join(marker), "").unwrap();
-        let extensions = Extensions::load(&scripts, root.path()).unwrap();
         let mut modules = scan_modules(root.path());
+        let extensions = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
         assert!(
-            collect_module_files(root.path(), &mut modules, &[], &[], &extensions)
+            collect_module_files(&mut modules, &extensions)
                 .unwrap()
                 .is_none()
         );
@@ -666,10 +840,10 @@ fn api2_validates_path_arguments_and_only_runs_for_eligible_modules() {
         "API = 2\nMODULE = 'not_installed'\nfunction load() error('must not run') end",
     )
     .unwrap();
-    let extensions = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
+    let extensions = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
     assert!(
-        collect_module_files(root.path(), &mut modules, &[], &[], &extensions)
+        collect_module_files(&mut modules, &extensions)
             .unwrap()
             .is_none()
     );
@@ -679,7 +853,9 @@ fn api2_validates_path_arguments_and_only_runs_for_eligible_modules() {
 fn domain_errors_remain_typed_with_script_context() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("bad.lua"), "API = 3").unwrap();
-    let error = Extensions::load(dir.path(), dir.path()).err().unwrap();
+    let error = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[])
+        .err()
+        .unwrap();
     match error {
         Error::LuaScript { source, .. } => assert!(matches!(*source, Error::LuaApi { .. })),
         error => panic!("missing typed script context: {error}"),
@@ -689,7 +865,7 @@ fn domain_errors_remain_typed_with_script_context() {
         "API = 1\nfunction before() bind_mount('../escape', '/target') end",
     )
     .unwrap();
-    let extensions = Extensions::load(dir.path(), dir.path()).unwrap();
+    let extensions = Extensions::fixture(dir.path(), dir.path(), &[], &[], &[]).unwrap();
     let error = extensions.bind_mounts(BindPhase::Before).unwrap_err();
     let Error::LuaScript { source, .. } = error else {
         panic!("missing script context: {error}");
@@ -719,12 +895,10 @@ fn skip_cancels_all_module_rules_and_does_not_persist_between_boots() {
     fs::create_dir(&scripts).unwrap();
     fs::write(scripts.join("10-rules.lua"), "API = 2\nMODULE = 'example'\nfunction load() replace('/missing-source', 'my_product/etc/content'); remove('my_product/etc/content'); block('my_product/etc/blocked') end").unwrap();
     fs::write(scripts.join("20-skip.lua"), "API = 2\nMODULE = 'example'\nfunction load() skip(); replace('/another-missing', 'my_product/ignored'); remove('my_product/etc/content') end").unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
     let extra = vec!["my_product".into()];
-    let tree = collect_module_files(root.path(), &mut modules, &[], &extra, &hooks)
-        .unwrap()
-        .unwrap();
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &extra).unwrap();
+    let tree = collect_module_files(&mut modules, &hooks).unwrap().unwrap();
     assert!(!modules[0].is_mountable());
     assert!(modules[1].is_mountable());
     let content = &tree.children["my_product"].children["etc"].children["content"];
@@ -746,8 +920,8 @@ fn skip_cancels_all_module_rules_and_does_not_persist_between_boots() {
         "API = 2\nMODULE = 'example'\nfunction load() end",
     )
     .unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    collect_module_files(root.path(), &mut modules, &[], &extra, &hooks).unwrap();
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &extra).unwrap();
+    collect_module_files(&mut modules, &hooks).unwrap();
     assert!(modules[0].is_mountable());
 }

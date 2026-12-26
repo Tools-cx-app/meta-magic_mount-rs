@@ -11,9 +11,15 @@ fn collect_module_files(
     partitions: &[String],
     extra: &[String],
 ) -> Result<Option<Node>> {
-    let hooks = Extensions::load(&module_dir.join("lua"), module_dir)?;
     let mut modules = scan_modules(module_dir);
-    mount::collect_module_files(module_dir, &mut modules, partitions, extra, &hooks)
+    let hooks = Extensions::fixture(
+        &module_dir.join("lua"),
+        module_dir,
+        &modules,
+        partitions,
+        extra,
+    )?;
+    mount::collect_module_files(&mut modules, &hooks)
 }
 
 #[test]
@@ -60,9 +66,10 @@ fn extra_mount_collects_top_level_modules_and_honors_exclusions() {
         );
     }
     assert!(partition.children["replaced"].replace);
-    let hooks = Extensions::load(&tmp.path().join("lua"), tmp.path()).unwrap();
     let mut modules = scan_modules(tmp.path());
-    mount::collect_module_files(tmp.path(), &mut modules, &[], &extra, &hooks).unwrap();
+    let hooks =
+        Extensions::fixture(&tmp.path().join("lua"), tmp.path(), &modules, &[], &extra).unwrap();
+    mount::collect_module_files(&mut modules, &hooks).unwrap();
     let modules = serde_json::to_value(modules).unwrap();
     let mounted: Vec<_> = modules
         .as_array()
@@ -229,9 +236,9 @@ fn lua_rules_filter_each_module_before_merge_and_remove_globally() {
     let scripts = root.path().join("lua");
     fs::create_dir(&scripts).unwrap();
     fs::write(scripts.join("rules.lua"), format!("API = 2\nMODULE = 'aa'\nfunction load() block('system//etc/./shared'); block('system/etc/blocked_dir'); replace('{0}', 'system/etc/new'); replace('{0}', 'system/etc/shared'); remove('system/etc/remove_me'); remove('system/app/Absent') end", source.display())).unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    let tree = mount::collect_module_files(root.path(), &mut modules, &[], &[], &hooks)
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    let tree = mount::collect_module_files(&mut modules, &hooks)
         .unwrap()
         .unwrap();
     let etc = &tree.children["system"].children["etc"];
@@ -274,17 +281,12 @@ fn rules_only_modules_support_directories_extra_mount_and_last_replace() {
         ),
     )
     .unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    let tree = mount::collect_module_files(
-        root.path(),
-        &mut modules,
-        &[],
-        &["my_product".into()],
-        &hooks,
-    )
-    .unwrap()
-    .unwrap();
+    let hooks =
+        Extensions::fixture(&scripts, root.path(), &modules, &[], &["my_product".into()]).unwrap();
+    let tree = mount::collect_module_files(&mut modules, &hooks)
+        .unwrap()
+        .unwrap();
     let replaced = &tree.children["system"].children["etc"].children["renamed"];
     assert_eq!(replaced.name, "renamed");
     assert!(replaced.replace);
@@ -310,9 +312,9 @@ fn remove_only_creates_tree_and_hides_dangling_links_in_mirror() {
     let scripts = root.path().join("lua");
     fs::create_dir(&scripts).unwrap();
     fs::write(scripts.join("rules.lua"), "API = 2\nMODULE = 'example'\nfunction load() remove('system/etc/link'); remove('system/etc/directory'); remove('system/etc/directory/child') end").unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    let tree = mount::collect_module_files(root.path(), &mut modules, &[], &[], &hooks)
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    let tree = mount::collect_module_files(&mut modules, &hooks)
         .unwrap()
         .unwrap();
     let node = &tree.children["system"].children["etc"];
@@ -370,18 +372,18 @@ fn replacement_sources_and_partition_targets_are_validated() {
             ),
         )
         .unwrap();
-        let hooks = Extensions::load(&scripts, root.path()).unwrap();
         let mut modules = scan_modules(root.path());
-        assert!(mount::collect_module_files(root.path(), &mut modules, &[], &[], &hooks).is_err());
+        let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+        assert!(mount::collect_module_files(&mut modules, &hooks).is_err());
     }
     fs::write(
         scripts.join("rules.lua"),
         "API = 2\nMODULE = 'example'\nfunction load() remove('system') end",
     )
     .unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    assert!(mount::collect_module_files(root.path(), &mut modules, &[], &[], &hooks).is_err());
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    assert!(mount::collect_module_files(&mut modules, &hooks).is_err());
 }
 
 #[test]
@@ -398,9 +400,9 @@ fn directory_replace_discards_original_children_and_honors_descendant_rules() {
     let scripts = root.path().join("lua");
     fs::create_dir(&scripts).unwrap();
     fs::write(scripts.join("rules.lua"), format!("API = 2\nMODULE = 'example'\nfunction load() replace('{}', 'system/etc/destination'); block('system/etc/destination/blocked'); replace('/missing', 'system/etc/destination/blocked'); remove('system/etc/destination/removed'); replace('/missing', 'system/etc/destination/removed') end", source.display())).unwrap();
-    let hooks = Extensions::load(&scripts, root.path()).unwrap();
     let mut modules = scan_modules(root.path());
-    let tree = mount::collect_module_files(root.path(), &mut modules, &[], &[], &hooks)
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    let tree = mount::collect_module_files(&mut modules, &hooks)
         .unwrap()
         .unwrap();
     let destination = &tree.children["system"].children["etc"].children["destination"];

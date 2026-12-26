@@ -3,10 +3,12 @@
 
 mod api;
 mod core;
+mod environment;
 mod header;
 mod logging;
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -16,8 +18,10 @@ use crate::framework::scanner::AppModule;
 use api::{ApiV1, ApiV2};
 pub use api::{BindMount, BindPhase, ModulePlan};
 
-#[derive(Default)]
+pub(super) use environment::Environment;
+
 pub struct Extensions {
+    pub(super) environment: Rc<Environment>,
     bind_scripts: Vec<Script<ApiV1>>,
     module_scripts: FxHashMap<String, Vec<Script<ApiV2>>>,
     visited: RefCell<FxHashSet<String>>,
@@ -33,21 +37,20 @@ impl Extensions {
     }
 
     /// Called at the scan boundary, before examining this module's mount content.
-    pub fn scan(&self, module: &mut AppModule, extra_mount: &[String]) -> Result<ModulePlan> {
+    pub fn scan(&self, module: &mut AppModule) -> Result<ModulePlan> {
         let mut plan = ModulePlan::default();
-        if !self.visited.borrow_mut().insert(module.id.clone()) {
-            return Err(Error::DuplicateModuleScan {
-                module: module.id.clone(),
-            });
+        let id = &module.info.id;
+        if !self.visited.borrow_mut().insert(id.clone()) {
+            return Err(Error::DuplicateModuleScan { module: id.clone() });
         }
-        if let Some(scripts) = self.module_scripts.get(&module.id) {
+        if let Some(scripts) = self.module_scripts.get(id) {
             let mut mountpoints = None;
             for script in scripts {
                 script.load_module(
-                    &module.id,
+                    id,
                     module.mount_path(),
                     &mut plan,
-                    extra_mount,
+                    &self.environment.extra_mount,
                     &mut mountpoints,
                 )?;
                 if plan.skip {

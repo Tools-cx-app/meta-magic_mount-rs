@@ -21,6 +21,10 @@ pub struct Config {
     pub umount: bool,
 }
 
+fn valid_partition_name(name: &str) -> bool {
+    !matches!(name, "" | "." | ".." | "system") && !name.contains(['/', '\0'])
+}
+
 fn default_mountsource() -> String {
     String::from("KSU")
 }
@@ -46,13 +50,33 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Partitions relocated from system/ to the root of the mount tree.
+    pub fn mount_partitions(&self, root: &Path) -> Vec<String> {
+        const BUILTIN: [&str; 4] = ["vendor", "system_ext", "product", "odm"];
+        let mut partitions = Vec::new();
+        for name in BUILTIN {
+            if root.join(name).is_dir()
+                && (name == "odm" || root.join("system").join(name).is_symlink())
+            {
+                partitions.push(name.to_owned());
+            }
+        }
+        for name in &self.partitions {
+            if valid_partition_name(name)
+                && !BUILTIN.contains(&name.as_str())
+                && !partitions.contains(name)
+                && root.join(name).is_dir()
+            {
+                partitions.push(name.clone());
+            }
+        }
+        partitions
+    }
+
     pub fn extra_mount_partitions(&self, root: &Path) -> Vec<String> {
         let mut partitions = Vec::new();
         for name in &self.extra_mount {
-            if name.is_empty()
-                || matches!(name.as_str(), "." | ".." | "system")
-                || name.contains(['/', '\0'])
-            {
+            if !valid_partition_name(name) {
                 log::warn!("invalid extra_mount partition: {name:?}");
                 continue;
             }

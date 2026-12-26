@@ -1,7 +1,7 @@
 // Copyright (C) 2026 meta-magic_mount-rs developers
 // SPDX-License-Identifier: GPL-v3
 
-use std::{collections::BTreeMap, fs, io::Cursor, path::Path};
+use std::{collections::BTreeMap, fs, io::Cursor, path::Path, rc::Rc};
 
 use java_properties::PropertiesIter;
 use regex_lite::Regex;
@@ -30,25 +30,42 @@ pub struct ModuleRules {
     paths: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-pub struct AppModule {
+/// Immutable scan data shared with Lua while mount results are being collected.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleInfo {
     pub id: String,
     name: String,
     version: String,
     author: String,
     description: String,
+    pub enabled: bool,
+    pub source_path: String,
+    #[serde(skip)]
+    pub disabled: bool,
+    #[serde(skip)]
+    pub remove: bool,
+    #[serde(skip)]
+    pub skip_mount: bool,
+}
+
+impl ModuleInfo {
+    pub const fn scan_allowed(&self) -> bool {
+        self.enabled && !self.skip_mount
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AppModule {
+    #[serde(flatten)]
+    pub info: Rc<ModuleInfo>,
     mode: String,
     is_mounted: bool,
-    enabled: bool,
-    source_path: String,
     rules: ModuleRules,
-    #[serde(skip)]
-    scan_allowed: bool,
 }
 
 impl AppModule {
     pub fn mount_path(&self) -> &Path {
-        Path::new(&self.source_path)
+        Path::new(&self.info.source_path)
     }
 
     #[cfg(test)]
@@ -59,10 +76,6 @@ impl AppModule {
     pub fn skip_mount(&mut self) {
         self.set_mount_state(false);
         self.rules.paths.clear();
-    }
-
-    pub const fn scan_allowed(&self) -> bool {
-        self.scan_allowed
     }
 
     pub fn set_mount_state(&mut self, mounted: bool) {
@@ -112,19 +125,23 @@ fn scan_module(path: &Path) -> Option<AppModule> {
     let description = required("description")?;
     validate_module_id(&id).ok()?;
 
-    let enabled = !path.join(paths::DISABLE_FILE_NAME).exists()
-        && !path.join(paths::REMOVE_FILE_NAME).exists();
+    let disabled = path.join(paths::DISABLE_FILE_NAME).exists();
+    let remove = path.join(paths::REMOVE_FILE_NAME).exists();
     Some(AppModule {
-        id,
-        name,
-        version,
-        author,
-        description,
+        info: Rc::new(ModuleInfo {
+            id,
+            name,
+            version,
+            author,
+            description,
+            enabled: !disabled && !remove,
+            source_path: path.to_str().unwrap_or_default().to_owned(),
+            disabled,
+            remove,
+            skip_mount: path.join(paths::SKIP_MOUNT_FILE_NAME).exists(),
+        }),
         mode: "ignore".into(),
         is_mounted: false,
-        enabled,
-        scan_allowed: enabled && !path.join(paths::SKIP_MOUNT_FILE_NAME).exists(),
-        source_path: path.to_str().unwrap_or_default().to_owned(),
         rules: ModuleRules {
             default_mode: "ignore".into(),
             paths: BTreeMap::new(),
@@ -138,11 +155,16 @@ pub fn show_modules(mut modules: Vec<AppModule>, snapshot_path: &Path) -> Result
 
     let mut mounted_modules: FxHashMap<_, _> = saved_modules
         .into_iter()
-        .map(|module| (module.id, (module.is_mounted, module.mode, module.rules)))
+        .map(|module| {
+            (
+                Rc::unwrap_or_clone(module.info).id,
+                (module.is_mounted, module.mode, module.rules),
+            )
+        })
         .collect();
 
     for module in &mut modules {
-        if let Some((is_mounted, mode, rules)) = mounted_modules.remove(&module.id) {
+        if let Some((is_mounted, mode, rules)) = mounted_modules.remove(&module.info.id) {
             module.is_mounted = is_mounted;
             module.mode = mode;
             module.rules = rules;
@@ -166,7 +188,7 @@ where
         .flatten()
         .filter_map(|entry| scan_module(&entry.path()))
         .collect();
-    modules.sort_by(|left, right| left.id.cmp(&right.id));
+    modules.sort_by(|left, right| left.info.id.cmp(&right.info.id));
     modules
 }
 

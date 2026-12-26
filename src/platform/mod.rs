@@ -4,3 +4,4 @@
 pub(crate) mod ksu;
 pub(crate) mod module_prop;
 pub(crate) mod selinux;
+pub(crate) mod system;

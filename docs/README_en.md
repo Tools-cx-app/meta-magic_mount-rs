@@ -233,6 +233,37 @@ end
 
 `skip()` does not end the current Lua callback; use `return` to leave early. It applies only to this boot. The module remains in query results as unmounted.
 
+### **Environment queries (API 1 and API 2)**
+
+Use these functions at the top level or in callbacks. Scripts share the scan results from before mounting. Each query returns a fresh table; editing it does not affect configuration, mount plans or other scripts. Queries grant no file, process or property write access.
+
+| Function | Result |
+| --- | --- |
+| `sdk()`, `arch()`, `kernel()` | Android SDK integer, binary architecture (e.g. `aarch64`) and kernel release. Unavailable SDK or kernel values return `nil`. |
+| `framework()`, `version()` | Root framework (`KernelSU`, `APatch` or `nil` if unknown) and Magic Mount version string. The framework is not inferred from `mountsource`. |
+| `getprop(key)` | Allowed Android property as a string, or `nil` if absent or not allowed. The first lookup is cached, including missing values. |
+| `modules()`, `installed(id)`, `enabled(id)` | Sorted array of installed module IDs, installation status and enabled status. Both checks return `false` for missing IDs. |
+| `module_info(id)`, `module_path(id)` | Metadata table and actual directory by `module.prop` ID, or `nil` if absent. |
+| `current_module()` | `module_info(MODULE)` in API 2; `nil` in API 1. |
+| `partitions()`, `extra_mounts()`, `has_partition(name)` | Array of `system` and eligible partitions relocated from `system/`, array of eligible top-level extra partitions, and membership in either array. Traditional rule paths still start with `system/`. |
+| `mountsource()`, `config()` | Mount source string and raw configuration table (`mountsource`, `partitions`, `extra_mount`, `umount`), including ineligible entries. |
+
+`getprop` only accepts `ro.build.version.sdk`, `ro.build.version.release`, `ro.build.version.security_patch`, `ro.product.brand`, `ro.product.manufacturer`, `ro.product.model`, `ro.product.device`, `ro.product.cpu.abi`, `ro.product.cpu.abilist` and `ro.hardware`.
+
+Module metadata includes `id`, `name`, `version`, `author`, `description`, `source_path` and booleans `disabled`, `remove`, `skip_mount`, `blocklisted`, `enabled` and `mountable`. Enabled modules are neither disabled nor marked for removal. `mountable` also excludes `skip_mount` and blocklisted modules. It means eligible for scanning, not guaranteed to mount, and does not change after Lua `skip()`.
+
+```lua
+API = 2
+MODULE = "example"
+
+function load()
+    local other = module_info("other_module")
+    if other and other.mountable then
+        block("system/etc/shared.conf")
+    end
+end
+```
+
 ### **Script logging**
 
 Both API 1 and API 2 provide `log.debug(message)`, `log.info(message)`, `log.warn(message)` and `log.error(message)` at the top level and in callbacks. Each takes one string. `log.error()` logs an error without stopping the script. `print(...)` converts its arguments to strings, separates them with tabs and logs at Info instead of writing to stdout.

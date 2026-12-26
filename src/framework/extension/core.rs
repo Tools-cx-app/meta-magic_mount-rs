@@ -8,10 +8,10 @@ use std::rc::Rc;
 
 use mlua::{Lua, LuaOptions, StdLib, Table, Value, chunk::ChunkMode};
 
-use super::Extensions;
 use super::api::Api;
 use super::header::{Header, header};
 use super::logging::ScriptLog;
+use super::{Environment, Extensions};
 use crate::framework::error::{Error, Result};
 
 fn script_error(path: &Path, phase: &'static str, module: Option<&str>, source: Error) -> Error {
@@ -34,7 +34,13 @@ impl<A> Script<A>
 where
     A: Api,
 {
-    fn new(path: &Path, module_dir: &Path, module: Option<&str>, body: &str) -> Result<Self> {
+    fn new(
+        path: &Path,
+        module_dir: &Path,
+        module: Option<&str>,
+        body: &str,
+        environment: &Rc<Environment>,
+    ) -> Result<Self> {
         let lua = Lua::new_with(
             StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8,
             LuaOptions::default(),
@@ -73,6 +79,7 @@ where
                 table.raw_set(key, value)
             })?,
         )?;
+        environment.install(&lua, module)?;
         let log = ScriptLog::install(&lua, path, A::VERSION, module)?;
         lua.globals().set_metatable(Some(meta))?;
         lua.load(body)
@@ -94,8 +101,13 @@ where
 }
 
 impl Extensions {
-    pub fn load(directory: &Path, module_dir: &Path) -> Result<Self> {
-        let mut extensions = Self::default();
+    pub fn load(directory: &Path, module_dir: &Path, environment: Environment) -> Result<Self> {
+        let mut extensions = Self {
+            environment: Rc::new(environment),
+            bind_scripts: Vec::new(),
+            module_scripts: Default::default(),
+            visited: Default::default(),
+        };
         let paths = script_paths(directory)
             .map_err(|error| script_error(directory, "directory read", None, error.into()))?;
         for path in paths {
@@ -110,11 +122,15 @@ impl Extensions {
         let content = fs::read_to_string(path)?;
         let (header, body) = header(&content)?;
         match header {
-            Header::V1 => self
-                .bind_scripts
-                .push(Script::new(path, module_dir, None, &body)?),
+            Header::V1 => self.bind_scripts.push(Script::new(
+                path,
+                module_dir,
+                None,
+                &body,
+                &self.environment,
+            )?),
             Header::V2 { module } => {
-                let script = Script::new(path, module_dir, Some(module), &body)?;
+                let script = Script::new(path, module_dir, Some(module), &body, &self.environment)?;
                 self.module_scripts
                     .entry(module.to_owned())
                     .or_default()

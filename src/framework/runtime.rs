@@ -7,7 +7,7 @@ use rustix::mount::{MountFlags, UnmountFlags, mount, unmount};
 
 use super::config::Config;
 use super::error::{Error, Result};
-use super::extension::{BindPhase, Extensions};
+use super::extension::{BindPhase, Environment, Extensions};
 use super::mount::{self, MountList, bind_mount};
 use super::paths;
 use super::scanner::{self, AppModule};
@@ -15,19 +15,18 @@ use crate::platform::ksu;
 
 pub(crate) struct Runtime {
     config: Config,
-    extra_mount: Vec<String>,
+    framework: Option<&'static str>,
     modules: Vec<AppModule>,
 }
 
 impl Runtime {
     pub(crate) fn load() -> Result<Self> {
-        pre_init();
+        let framework = pre_init();
         let config = Config::load(paths::CONFIG_FILE)?;
-        let extra_mount = config.extra_mount_partitions(Path::new("/"));
         let modules = scanner::scan_modules(paths::MODULE_PATH);
         Ok(Self {
             config,
-            extra_mount,
+            framework,
             modules,
         })
     }
@@ -39,19 +38,20 @@ impl Runtime {
     pub(crate) fn mount(self) -> Result<()> {
         let Self {
             config,
-            extra_mount,
+            framework,
             mut modules,
         } = self;
         let modules_dir = Path::new(paths::MODULE_PATH);
-        let hooks = Extensions::load(Path::new(paths::CUSTOM_SCRIPT_PATH), modules_dir)?;
-        let before_commands = hooks.bind_mounts(BindPhase::Before)?;
-        let root = mount::collect_module_files(
+        let environment =
+            Environment::new(modules_dir, &modules, config, Path::new("/"), framework);
+        let hooks = Extensions::load(
+            Path::new(paths::CUSTOM_SCRIPT_PATH),
             modules_dir,
-            &mut modules,
-            &config.partitions,
-            &extra_mount,
-            &hooks,
+            environment,
         )?;
+        let config = &hooks.environment.config;
+        let before_commands = hooks.bind_mounts(BindPhase::Before)?;
+        let root = mount::collect_module_files(&mut modules, &hooks)?;
 
         let _ = std::fs::write(
             paths::SCANNED_LIST,
@@ -173,12 +173,19 @@ fn cleanup() {
     }
 }
 
-fn pre_init() {
+fn pre_init() -> Option<&'static str> {
     init_logger();
     init_hook();
-    ksu::check_ksu();
+    let kernel_su = ksu::check_ksu();
 
     if ksu::check_late_load() || std::env::var("KSU_LATE_LOAD").is_ok() {
         log::info!("late load mode!!");
+    }
+    if std::env::var_os("APATCH").is_some_and(|value| !value.is_empty()) {
+        Some("APatch")
+    } else if kernel_su || std::env::var_os("KSU").is_some_and(|value| !value.is_empty()) {
+        Some("KernelSU")
+    } else {
+        None
     }
 }
