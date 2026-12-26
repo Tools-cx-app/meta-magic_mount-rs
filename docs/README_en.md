@@ -36,7 +36,7 @@ Magic Mount Metamodule (mmrs) is a Rust implementation of a Magic Mount metamodu
 - **Custom partitions**: extend the traditional layout with `partitions`, or mount partition directories from the module root with `extra_mount`.
 - **Directory rules**: replace directories with `.replace` or hide them with `.remove`.
 - **Lua extensions**: queue bind mounts before or after Magic Mount, or skip, block, replace, and hide content for a specific module.
-- **WebUI**: view module mount status and edit configuration in either the MiuiX or MD3 theme.
+- **WebUI**: Choose MiuiX or MD3 on a phone. BakaSU automatically opens the Wear layout on the watch itself. Swipe between Status, Config, Modules and Info. Remote sessions from phones and managers without Wear detection keep the phone layout. Both layouts ship in one ZIP.
 
 ## **Installation and usage**
 
@@ -56,7 +56,7 @@ Protection skips all automatic mounts, including Lua bind mounts, without disabl
 
 ## **Configuration**
 
-Use the WebUI configuration page or edit the TOML file directly. Both MiuiX and MD3 let you add and remove `partitions` and `extra_mount` entries. The backend checks filesystem eligibility.
+Use the WebUI configuration page or edit the TOML file directly. MiuiX, MD3 and Wear all let you add and remove `partitions` and `extra_mount` entries. The backend checks filesystem eligibility.
 
 ### **Configuration example**
 
@@ -354,6 +354,8 @@ pnpm run lint
 pnpm run typecheck
 pnpm run build
 ```
+
+To test the Wear layout with mock data, run `pnpm exec playwright install chromium` or set `CHROME_PATH` to a local Chrome executable, then run `pnpm run test:wear`.
 
 Use `pnpm run dev` for frontend development with the mock API. Standalone frontend builds default the module ID to `test`; build installable packages through `cargo xtask build` to inject the correct ID.
 

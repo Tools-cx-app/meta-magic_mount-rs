@@ -1,0 +1,849 @@
+/*
+ * Copyright (C) 2026 meta-magic_mount-rs developers
+ * SPDX-License-Identifier: GPL-v3
+ */
+
+/* Modified for Magic Mount. See public/Wear-NOTICE.md for the Apache-2.0 license. */
+
+html.wear-active,
+.wear-active body {
+  height: 100%;
+  overflow: hidden;
+  background: var(--background, #000);
+}
+
+.wear-active #app {
+  min-height: 0;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+.mmrs-wear-fill {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.mmrs-wear-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+}
+
+.mmrs-manager-screen[aria-busy="true"] > :not(.mmrs-wear-loading) {
+  visibility: hidden;
+}
+
+.mmrs-manager-app:has(.mmrs-manager-screen[aria-busy="true"]:not([inert] *))
+  :is(.wear-time, .wear-page-indicator) {
+  visibility: hidden;
+}
+
+.mmrs-load-failure-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(12 * var(--wear-unit));
+  padding: calc(24 * var(--wear-unit)) calc(10 * var(--wear-unit))
+    calc(16 * var(--wear-unit));
+  text-align: center;
+  color: var(--wear-color-on-surface-variant);
+}
+
+.mmrs-load-failure-content .mmrs-load-failure-icon {
+  width: calc(48 * var(--wear-unit));
+  height: calc(48 * var(--wear-unit));
+  color: var(--wear-color-error);
+}
+
+.mmrs-load-failure-title {
+  margin: 0;
+  color: var(--wear-color-error);
+}
+
+.mmrs-load-failure-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mmrs-wear-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--wear-touch-target);
+  border: 0;
+  border-radius: var(--wear-radius-large);
+  padding: calc(12 * var(--wear-unit));
+  color: var(--wear-color-on-surface);
+  background: var(--wear-color-surface-container);
+  font-family: inherit;
+  font-variation-settings: inherit;
+  font-optical-sizing: inherit;
+  caret-color: var(--wear-color-primary);
+}
+
+.mmrs-wear-input:focus,
+.mmrs-source textarea:focus {
+  outline: none;
+}
+
+.mmrs-source textarea {
+  display: block;
+  inline-size: 100%;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  overflow-wrap: anywhere;
+  caret-color: var(--wear-color-primary);
+}
+
+.mmrs-search-form {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--wear-unit));
+}
+
+.mmrs-search-form .mmrs-wear-input {
+  flex: 1;
+  min-width: 0;
+  height: calc(52 * var(--wear-unit));
+  text-overflow: ellipsis;
+}
+
+.mmrs-search-form .mmrs-wear-input::placeholder {
+  color: var(--wear-color-on-surface-variant);
+  opacity: 1;
+}
+
+.mmrs-search-form .wear-button[data-shape="round"] {
+  flex: none;
+  width: calc(52 * var(--wear-unit));
+  height: calc(52 * var(--wear-unit));
+}
+
+.mmrs-module-tools .wear-button[data-shape="row"] {
+  --wear-button-container: var(--wear-color-surface-container);
+  --wear-button-label: var(--wear-color-on-surface-variant);
+  flex: 1;
+}
+
+.mmrs-module-tools .wear-button[data-shape="row"] .wear-button-face {
+  padding-inline: calc(10 * var(--wear-unit));
+}
+
+.mmrs-module-tools .wear-label {
+  text-wrap: balance;
+}
+
+.mmrs-module-tools .wear-button[data-shape="round"] {
+  --wear-button-container: var(--wear-color-surface-container-low);
+  --wear-button-icon: var(--wear-color-on-surface-variant);
+}
+
+.mmrs-search-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(8 * var(--wear-unit));
+  padding-block: calc(16 * var(--wear-unit));
+  text-align: center;
+}
+
+.mmrs-search-empty > .mmrs-manager-icon {
+  width: calc(32 * var(--wear-unit));
+  height: calc(32 * var(--wear-unit));
+}
+
+.mmrs-manager-app .mmrs-manager-row.mmrs-search-action .wear-button-icon {
+  width: calc(24 * var(--wear-unit));
+  height: calc(24 * var(--wear-unit));
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.mmrs-search-history-row {
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.mmrs-search-history-row .wear-reveal-content {
+  padding-inline-end: 0;
+}
+
+.mmrs-search-history-row .wear-reveal-access:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mmrs-search-history-row .wear-reveal[data-open="true"] .wear-reveal-access {
+  pointer-events: auto;
+}
+
+.mmrs-search-history-row .wear-reveal-primary > .mmrs-manager-icon {
+  width: calc(32 * var(--wear-unit));
+  height: calc(32 * var(--wear-unit));
+}
+
+.mmrs-wear-toast {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+  overflow: clip;
+  color: var(--wear-color-on-surface);
+  pointer-events: none;
+}
+
+.mmrs-toast-surface {
+  width: 100%;
+  height: 100%;
+}
+
+.mmrs-toast-surface path {
+  fill: none;
+  stroke: var(--wear-color-surface-container-high);
+  stroke-linecap: round;
+}
+
+.mmrs-toast-measure {
+  visibility: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.mmrs-toast-enter-active,
+.mmrs-toast-leave-active {
+  transition: opacity var(--wear-motion-duration-short3)
+    var(--wear-motion-effects);
+}
+
+.mmrs-toast-enter-from,
+.mmrs-toast-leave-to {
+  opacity: 0;
+}
+
+.mmrs-manager-app {
+  --wear-top-clearance: calc(
+    var(--wear-type-label-medium-size) *
+      var(--wear-type-label-medium-line-height) + 20 * var(--wear-unit)
+  );
+  --wear-side-clearance: calc(14 * var(--wear-unit));
+  --wear-gap: calc(6 * var(--wear-unit));
+}
+
+.mmrs-manager-app .wear-frame[data-round="false"] {
+  --wear-top-clearance: calc(
+    var(--wear-type-label-medium-size) *
+      var(--wear-type-label-medium-line-height) + 12 * var(--wear-unit)
+  );
+}
+
+.mmrs-manager-app
+  .wear-frame[data-round="true"]
+  .mmrs-manager-screen
+  .wear-list-track {
+  --wear-gap: calc(4 * var(--wear-unit));
+  padding-inline: 5.2%;
+}
+
+.mmrs-manager-screen code {
+  font-family: inherit;
+}
+
+.mmrs-page-heading,
+.mmrs-hero-backend {
+  font-size: var(--wear-type-title-medium-size);
+  line-height: var(--wear-type-title-medium-line-height);
+  font-weight: var(--wear-type-title-medium-weight);
+  letter-spacing: var(--wear-type-title-medium-tracking);
+}
+
+.mmrs-page-heading {
+  margin: 0;
+  padding-inline: calc(8 * var(--wear-unit));
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.wear-frame[data-round="true"] .mmrs-page-heading {
+  margin-block: calc(15 * var(--wear-unit))
+    calc(16 * var(--wear-unit) - var(--wear-gap));
+  padding-inline: 7.3%;
+}
+
+.mmrs-manager-app .wear-pager:not([data-orientation="vertical"]) > .wear-pane {
+  transform: translate3d(var(--wear-page-shift, 0%), 0, 0);
+  clip-path: none;
+}
+
+.mmrs-manager-app .wear-pane::after {
+  content: none;
+}
+
+.mmrs-manager-app
+  .wear-navigation-transition-leave-to:has(
+    ~ .wear-navigation-transition-enter-active
+  ) {
+  transform: translateX(calc(-50% * var(--wear-nav-direction))) scale(0.85);
+}
+
+.mmrs-virtual-list-header {
+  display: grid;
+  gap: var(--wear-gap);
+  padding-block-end: var(--wear-gap);
+}
+
+/* WearList fades each transformed row, not a fixed band of the viewport. */
+.mmrs-manager-app .wear-frame[data-round="true"] .wear-list-viewport {
+  z-index: 0;
+  mask-image: none;
+}
+
+.mmrs-manager-screen .wear-list-item[data-effect="surface"] .wear-card-content {
+  opacity: var(--wear-item-content-alpha);
+}
+
+.mmrs-manager-app .wear-list-header[data-subheader="true"] {
+  min-block-size: calc(26 * var(--wear-unit));
+  padding-block: calc(8 * var(--wear-unit)) calc(2 * var(--wear-unit));
+  justify-content: center;
+  text-align: center;
+  color: var(--wear-color-on-surface-variant);
+}
+
+.mmrs-manager-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  flex: none;
+}
+
+.mmrs-manager-app .mmrs-manager-row .wear-surface-visual {
+  min-block-size: calc(52 * var(--wear-unit));
+  padding: calc(6 * var(--wear-unit)) calc(12 * var(--wear-unit));
+  gap: calc(6 * var(--wear-unit));
+  border: 0;
+  border-radius: var(--wear-radius-large);
+}
+
+.mmrs-manager-app .mmrs-manager-row :is(.wear-icon, .wear-surface-icon),
+.mmrs-manager-app .wear-card-metadata .wear-icon,
+.mmrs-manager-app .wear-selection-main > .wear-icon {
+  width: calc(20 * var(--wear-unit));
+  height: calc(20 * var(--wear-unit));
+  color: inherit;
+}
+
+.mmrs-manager-app .mmrs-manager-row .wear-surface-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.mmrs-manager-app .wear-card .wear-label,
+.mmrs-manager-app .wear-surface-title {
+  font-size: var(--wear-type-label-medium-size);
+  line-height: var(--wear-type-label-medium-line-height);
+  font-weight: var(--wear-type-label-medium-weight);
+  letter-spacing: var(--wear-type-label-medium-tracking);
+}
+
+.mmrs-manager-app .wear-surface-detail {
+  font-size: var(--wear-type-label-small-size);
+  line-height: var(--wear-type-label-small-line-height);
+  font-weight: var(--wear-type-label-small-weight);
+  letter-spacing: var(--wear-type-label-small-tracking);
+}
+
+.mmrs-manager-app .wear-surface-detail {
+  color: var(--wear-color-on-surface-variant);
+}
+
+.mmrs-manager-app .mmrs-manager-row[data-tone="primary"] .wear-surface-detail {
+  color: var(--wear-color-on-primary);
+}
+
+.mmrs-manager-app .mmrs-manager-row[data-tone="variant"] {
+  --wear-button-container: var(--wear-color-primary-container);
+  --wear-button-label: var(--wear-color-on-primary-container);
+  --wear-button-icon: var(--wear-color-on-primary-container);
+  --wear-button-detail: var(--wear-color-on-primary-container);
+  --wear-button-detail-opacity: 0.8;
+}
+
+.mmrs-manager-app .mmrs-manager-row[data-tone="error"] {
+  --wear-button-container: var(--wear-color-error-container);
+  --wear-button-label: var(--wear-color-on-error-container);
+  --wear-button-icon: var(--wear-color-on-error-container);
+  --wear-button-detail: var(--wear-color-on-error-container);
+}
+
+.mmrs-manager-app .mmrs-group-start {
+  margin-block-start: calc(4 * var(--wear-unit));
+}
+.mmrs-supporting-text > .wear-list-content {
+  padding: calc(4 * var(--wear-unit)) calc(10 * var(--wear-unit));
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.mmrs-supporting-text a {
+  color: var(--wear-color-primary);
+}
+
+.mmrs-manager-app .mmrs-wear-input {
+  font-size: var(--wear-type-body-large-size);
+  line-height: var(--wear-type-body-large-line-height);
+  font-weight: var(--wear-type-body-large-weight);
+  letter-spacing: var(--wear-type-body-large-tracking);
+}
+
+.mmrs-manager-text {
+  position: relative;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+}
+.mmrs-manager-text-content {
+  display: block;
+  width: max-content;
+  white-space: nowrap;
+}
+.mmrs-manager-text[data-scrolling="true"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 calc(4 * var(--wear-unit)),
+    #000 calc(100% - 4 * var(--wear-unit)),
+    transparent
+  );
+}
+.mmrs-manager-text[data-scrolling="true"] .mmrs-manager-text-content {
+  animation: mmrs-marquee var(--mmrs-text-duration) linear 2s infinite alternate;
+}
+@keyframes mmrs-marquee {
+  0%,
+  15% {
+    transform: translateX(0);
+  }
+  85%,
+  100% {
+    transform: translateX(
+      calc(-1 * var(--mmrs-text-direction, 1) * var(--mmrs-text-travel))
+    );
+  }
+}
+.mmrs-manager-text:dir(rtl) {
+  --mmrs-text-direction: -1;
+}
+[aria-hidden="true"] .mmrs-manager-text-content {
+  animation-play-state: paused !important;
+}
+
+.mmrs-confirm-dialog
+  .wear-alert-dialog[data-icon="true"]
+  .wear-alert-scroll:not(.wear-list) {
+  padding-block: 8% 10%;
+}
+.mmrs-confirm-dialog .wear-dialog-icon {
+  color: var(--wear-color-error);
+}
+.mmrs-confirm-dialog .wear-dialog-title {
+  text-wrap: balance;
+}
+.mmrs-confirm-dialog .wear-dialog-body {
+  padding-block-start: calc(7 * var(--wear-unit));
+  color: var(--wear-color-on-surface-variant);
+  text-wrap: balance;
+}
+.mmrs-confirm-dialog .wear-alert-dismiss {
+  --wear-button-container: var(--wear-color-surface-container-low);
+  --wear-button-icon: var(--wear-color-on-surface-variant);
+}
+.mmrs-confirm-dialog .wear-alert-actions .wear-alert-dismiss,
+.mmrs-confirm-dialog .wear-alert-actions .wear-alert-dismiss .wear-button-face {
+  width: calc(54 * var(--wear-unit));
+  height: calc(54 * var(--wear-unit));
+}
+.mmrs-confirm-dialog .wear-alert-actions .wear-alert-confirm,
+.mmrs-confirm-dialog .wear-alert-actions .wear-alert-confirm .wear-button-face {
+  width: calc(57 * var(--wear-unit));
+  height: calc(50 * var(--wear-unit));
+}
+.mmrs-confirm-dialog .wear-alert-actions .wear-button-icon {
+  width: calc(24 * var(--wear-unit));
+  height: calc(24 * var(--wear-unit));
+}
+.mmrs-confirm-dialog[data-tone="error"] .wear-alert-confirm {
+  --wear-button-container: var(--wear-color-error-container);
+  --wear-button-label: var(--wear-color-on-error-container);
+  --wear-button-icon: var(--wear-color-on-error-container);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mmrs-manager-text-content {
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: none !important;
+  }
+  .mmrs-toast-enter-active,
+  .mmrs-toast-leave-active {
+    transition: none;
+  }
+}
+
+.mmrs-manager-app .mmrs-manager-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mmrs-manager-app .mmrs-manager-row .wear-surface-visual {
+  min-inline-size: 0;
+}
+
+.mmrs-manager-app .wear-card-face {
+  border-radius: calc(22 * var(--wear-unit));
+  gap: calc(6 * var(--wear-unit));
+}
+
+.mmrs-manager-app .wear-card-content {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--wear-unit));
+}
+
+.mmrs-supporting-text,
+.mmrs-card-pair,
+.mmrs-hero-version,
+.mmrs-badge,
+.mmrs-metadata,
+.mmrs-system-row .wear-surface-detail {
+  font-size: var(--wear-type-body-small-size);
+  line-height: var(--wear-type-body-small-line-height);
+  font-weight: var(--wear-type-body-small-weight);
+  letter-spacing: var(--wear-type-body-small-tracking);
+}
+
+.mmrs-manager-app .mmrs-wear-hero .wear-card-face {
+  background: var(--wear-color-primary-container);
+  color: var(--wear-color-on-primary-container);
+  min-block-size: 0;
+  padding: calc(6 * var(--wear-unit)) calc(10 * var(--wear-unit));
+}
+
+.mmrs-manager-app .mmrs-wear-hero[data-status="abnormal"] .wear-card-face {
+  background: var(--wear-color-error-container);
+  color: var(--wear-color-on-error-container);
+}
+
+.mmrs-health-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(4 * var(--wear-unit));
+}
+
+button.mmrs-wear-hero:focus-visible .wear-card-face {
+  border-color: var(--wear-color-outline);
+}
+
+button.mmrs-wear-hero .mmrs-health-row::after {
+  content: "";
+  flex: none;
+  margin-inline-end: calc(3 * var(--wear-unit));
+  inline-size: calc(6 * var(--wear-unit));
+  block-size: calc(6 * var(--wear-unit));
+  border-block-start: calc(2 * var(--wear-unit)) solid currentColor;
+  border-inline-end: calc(2 * var(--wear-unit)) solid currentColor;
+  transform: rotate(45deg);
+}
+
+button.mmrs-wear-hero:dir(rtl) .mmrs-health-row::after {
+  transform: rotate(-45deg);
+}
+
+.mmrs-manager-app .mmrs-wear-hero .wear-card-content {
+  gap: calc(2 * var(--wear-unit));
+}
+
+.mmrs-wear-hero .wear-card-content {
+  color: inherit;
+}
+
+.mmrs-health .mmrs-manager-icon {
+  color: var(--wear-color-error);
+  height: calc(12 * var(--wear-unit));
+  width: calc(12 * var(--wear-unit));
+}
+
+.mmrs-wear-hero[data-status="working"] .mmrs-health::before {
+  content: "";
+  flex: none;
+  width: calc(6 * var(--wear-unit));
+  height: calc(6 * var(--wear-unit));
+  border-radius: 50%;
+  background: var(--wear-color-primary);
+}
+
+.mmrs-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, calc(70 * var(--wear-unit) * var(--wear-font-scale))), 1fr)
+  );
+  gap: calc(6 * var(--wear-unit));
+}
+
+.mmrs-manager-app .mmrs-metric-card .wear-card-face {
+  min-block-size: calc(36 * var(--wear-unit));
+  justify-content: center;
+  padding: calc(4 * var(--wear-unit)) calc(6 * var(--wear-unit));
+  border-radius: calc(13 * var(--wear-unit));
+}
+
+.mmrs-metric-card .mmrs-card-pair {
+  flex-direction: column-reverse;
+  text-align: center;
+  gap: 0;
+  color: var(--wear-color-on-surface);
+}
+
+.mmrs-metric-card .mmrs-card-pair strong {
+  flex-shrink: 0;
+  font-size: var(--wear-type-title-large-size);
+  line-height: var(--wear-type-title-large-line-height);
+  font-weight: var(--wear-type-title-large-weight);
+  letter-spacing: var(--wear-type-title-large-tracking);
+  max-width: 100%;
+}
+
+.mmrs-card-pair {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(3 * var(--wear-unit));
+}
+
+.mmrs-card-pair strong {
+  font-weight: inherit;
+  text-align: end;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.mmrs-card-pair > span {
+  min-width: 0;
+}
+
+.mmrs-distribution {
+  display: flex;
+  gap: calc(3 * var(--wear-unit));
+  height: calc(10 * var(--wear-unit));
+  border-radius: calc(6 * var(--wear-unit));
+  overflow: hidden;
+  background: var(--wear-color-surface-container-high);
+  margin-block-end: calc(5 * var(--wear-unit));
+}
+
+.mmrs-distribution > span {
+  flex-basis: 0;
+  background: var(--wear-color-primary);
+}
+
+.mmrs-distribution > [data-mode="magic"] {
+  background: var(--wear-color-tertiary);
+}
+
+.mmrs-stat-row + .mmrs-stat-row {
+  margin-block-start: calc(6 * var(--wear-unit));
+}
+
+.mmrs-brand-mark {
+  display: flex;
+  justify-content: center;
+}
+
+.mmrs-brand-logo {
+  background: var(--wear-color-primary);
+  mask: url("/favicon.svg") center / contain no-repeat;
+  -webkit-mask: url("/favicon.svg") center / contain no-repeat;
+  width: calc(56 * var(--wear-unit));
+  height: calc(56 * var(--wear-unit));
+}
+
+.mmrs-brand-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(2 * var(--wear-unit));
+  padding-inline: calc(6 * var(--wear-unit));
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.mmrs-brand-header strong.wear-text {
+  color: var(--wear-color-primary);
+}
+
+.mmrs-brand-version {
+  color: var(--wear-color-secondary);
+}
+
+.mmrs-brand-device {
+  padding-block-start: calc(2 * var(--wear-unit));
+}
+
+.mmrs-info-screen .mmrs-manager-row .wear-surface-visual {
+  padding-inline: calc(14 * var(--wear-unit));
+  gap: calc(10 * var(--wear-unit));
+}
+
+.mmrs-info-screen .mmrs-contributor-row .wear-surface-visual {
+  padding-inline: calc(12 * var(--wear-unit));
+  gap: calc(6 * var(--wear-unit));
+}
+
+.mmrs-info-screen .mmrs-contributor-row .wear-button-icon {
+  width: calc(32 * var(--wear-unit));
+  height: calc(32 * var(--wear-unit));
+  color: var(--wear-color-on-surface-variant);
+}
+
+.mmrs-contributor-row .wear-button-icon img {
+  width: 100%;
+  height: 100%;
+  border-radius: calc(10 * var(--wear-unit));
+  object-fit: cover;
+}
+
+.mmrs-contributor-row .wear-button-icon .mmrs-manager-icon {
+  width: calc(20 * var(--wear-unit));
+  height: calc(20 * var(--wear-unit));
+}
+
+.mmrs-contributor-row .wear-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mmrs-manager-app .mmrs-manager-row :is(.wear-label, .wear-detail),
+.mmrs-manager-app .wear-selection :is(.wear-label, .wear-detail) {
+  display: block;
+}
+
+.mmrs-manager-app .mmrs-stats-card .wear-card-face {
+  padding: calc(10 * var(--wear-unit));
+  border-radius: var(--wear-radius-medium);
+}
+.mmrs-stat-row .mmrs-card-pair {
+  color: var(--wear-color-on-surface);
+}
+.mmrs-panel,
+.mmrs-manager-app .mmrs-module-card .wear-card-face {
+  margin: 0;
+  padding: calc(10 * var(--wear-unit)) calc(14 * var(--wear-unit));
+  background: var(--wear-color-surface-container);
+  color: var(--wear-color-on-surface);
+  border-radius: var(--wear-radius-large);
+  overflow-wrap: anywhere;
+}
+.mmrs-manager-app .wear-text[data-variant="body"]:not([data-role]),
+.mmrs-manager-app .wear-alert .wear-surface-visual,
+.mmrs-panel,
+.mmrs-manager-app .mmrs-module-card .wear-card-face {
+  font-size: var(--wear-type-body-medium-size);
+  line-height: var(--wear-type-body-medium-line-height);
+  font-weight: var(--wear-type-body-medium-weight);
+  letter-spacing: var(--wear-type-body-medium-tracking);
+}
+.mmrs-manager-app .mmrs-system-row .wear-surface-visual {
+  padding: calc(8 * var(--wear-unit)) calc(14 * var(--wear-unit));
+}
+.mmrs-manager-app .mmrs-system-row .wear-surface-icon {
+  width: calc(26 * var(--wear-unit));
+  height: calc(26 * var(--wear-unit));
+  color: var(--wear-color-on-surface-variant);
+}
+.mmrs-identity-title strong,
+.mmrs-system-row .wear-surface-title {
+  font-size: var(--wear-type-title-small-size);
+  line-height: var(--wear-type-title-small-line-height);
+  font-weight: var(--wear-type-title-small-weight);
+  letter-spacing: var(--wear-type-title-small-tracking);
+}
+
+.mmrs-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: calc(18 * var(--wear-unit));
+  text-align: center;
+  gap: calc(4 * var(--wear-unit));
+  background: var(--wear-color-surface-container-high);
+  color: var(--wear-color-on-surface);
+  border-radius: calc(20 * var(--wear-unit));
+  padding: calc(2 * var(--wear-unit)) calc(7 * var(--wear-unit));
+}
+.mmrs-badge.mmrs-health {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+}
+
+.mmrs-badge[data-mode="magic"] {
+  background: var(--wear-color-tertiary-container);
+  color: var(--wear-color-on-tertiary-container);
+}
+
+.wear-refresh:has(
+    .wear-refresh-overlay[aria-hidden="false"],
+    .wear-refresh-progress[data-exiting="true"]
+  )
+  .mmrs-page-heading {
+  opacity: 0;
+}
+
+.mmrs-manager-app .wear-refresh-progress {
+  inline-size: calc(32 * var(--wear-unit));
+  block-size: calc(32 * var(--wear-unit));
+  translate: 0 calc(min(-4, 62 - var(--wear-refresh-travel)) * var(--wear-unit));
+}
+
+.mmrs-manager-app .mmrs-module-card .wear-card-face {
+  min-block-size: var(--wear-touch-target);
+}
+.mmrs-identity-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: calc(6 * var(--wear-unit));
+  color: var(--wear-color-on-surface);
+}
+.mmrs-identity-title strong {
+  min-inline-size: 0;
+}
+.mmrs-identity-title .mmrs-badge {
+  align-self: start;
+}
+.mmrs-mount-state {
+  white-space: nowrap;
+}
+.mmrs-metadata {
+  color: var(--wear-color-on-surface-variant);
+  margin: calc(4 * var(--wear-unit)) 0 0;
+}
+.mmrs-manager-app
+  .wear-frame:has(
+    .wear-pane[data-active="true"] .wear-screen-edge[data-at-end="true"]
+  )
+  .wear-page-indicator {
+  visibility: hidden;
+}

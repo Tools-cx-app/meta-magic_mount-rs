@@ -10,21 +10,22 @@ const MOCK_DELAY = 600;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+let savedConfig: AppConfig = {
+  ...DEFAULT_CONFIG,
+  partitions: ["product", "system_ext", "vendor"],
+};
+
 export const MockAPI: AppAPI = {
   loadConfig: async () => {
     await delay(MOCK_DELAY);
     console.log("[MockAPI] loadConfig");
 
-    return {
-      ...DEFAULT_CONFIG,
-      mountsource: "KSU",
-      umount: true,
-      partitions: ["product", "system_ext", "vendor"],
-    };
+    return structuredClone(savedConfig);
   },
 
   saveConfig: async (config: AppConfig) => {
     await delay(MOCK_DELAY);
+    savedConfig = JSON.parse(JSON.stringify(config));
     console.log("[MockAPI] saveConfig:", config);
   },
 
@@ -40,6 +41,7 @@ export const MockAPI: AppAPI = {
         author: "ReVanced Team",
         description: "YouTube ReVanced Module",
         is_mounted: true,
+        paths: { "system/app/YouTube": "replace" },
       },
       {
         id: "pixelfy-gphotos",
@@ -74,6 +76,7 @@ export const MockAPI: AppAPI = {
 
     return {
       model: "Pixel 8 Pro (Mock)",
+      android: "15",
     };
   },
 

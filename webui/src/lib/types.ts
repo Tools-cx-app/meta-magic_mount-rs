@@ -17,6 +17,7 @@ export interface Module {
   author: string;
   description: string;
   is_mounted: boolean;
+  paths?: Record<string, string>;
   bottomopen?: boolean;
 }
 
@@ -27,6 +28,7 @@ export interface SystemInfo {
 
 export interface DeviceInfo {
   model: string;
+  android?: string;
 }
 
 export interface LanguageOption {

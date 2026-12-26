@@ -76,6 +76,11 @@ const createStandardConfigPayload = (config: AppConfig) => ({
 });
 
 function normalizeModule(module: Record<string, unknown>): Module {
+  const rules = module.rules;
+  const paths =
+    rules && typeof rules === "object" && "paths" in rules
+      ? rules.paths
+      : undefined;
   const skipMount =
     typeof module.skipMount === "boolean"
       ? module.skipMount
@@ -89,6 +94,14 @@ function normalizeModule(module: Record<string, unknown>): Module {
     version: String(module.version ?? ""),
     author: String(module.author ?? "Unknown"),
     description: String(module.description ?? ""),
+    paths:
+      paths && typeof paths === "object" && !Array.isArray(paths)
+        ? Object.fromEntries(
+            Object.entries(paths).filter(
+              ([, mode]) => typeof mode === "string",
+            ),
+          )
+        : {},
     is_mounted:
       typeof module.is_mounted === "boolean" ? module.is_mounted : !skipMount,
   };
@@ -171,6 +184,7 @@ const RealAPI: AppAPI = {
 
     return {
       model: lines[0]?.trim() || "Unknown",
+      android: lines[1]?.trim(),
     };
   },
 
