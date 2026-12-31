@@ -11,7 +11,7 @@ use rustc_hash::FxHashSet;
 use super::{Api, string_pair, validate_path};
 use crate::framework::error::{Error, Result};
 use crate::framework::extension::core::Script;
-use crate::framework::mount::{ModuleMountPoint, collect_module_mountpoints};
+use crate::framework::mount::{ModuleMountPoint, NodeFileType, collect_module_mountpoints};
 
 #[derive(Debug, Default)]
 pub struct ModulePlan {
@@ -29,14 +29,31 @@ impl ModulePlan {
     pub fn removes(&self, path: &Path) -> bool {
         self.removed.iter().any(|parent| path.starts_with(parent))
     }
+
+    fn replace(&mut self, source: String, target: &str, extra_mount: &[String]) -> Result<()> {
+        validate_path(&source)?;
+        if !Path::new(&source).is_absolute() {
+            return Err(Error::RulePath {
+                path: source,
+                reason: "replace source must be absolute",
+            });
+        }
+        let target = relative_path(target, extra_mount)?;
+        self.replacements.insert(target, source.into());
+        Ok(())
+    }
+}
+
+fn normalized_path(path: &str) -> Result<PathBuf> {
+    validate_path(path)?;
+    Ok(Path::new(path)
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .collect())
 }
 
 fn relative_path(path: &str, extra_mount: &[String]) -> Result<PathBuf> {
-    validate_path(path)?;
-    let normalized: PathBuf = Path::new(path)
-        .components()
-        .filter(|part| *part != Component::CurDir)
-        .collect();
+    let normalized = normalized_path(path)?;
     let Some(Component::Normal(partition)) = normalized.components().next() else {
         return Err(Error::RulePath {
             path: path.into(),
@@ -70,6 +87,51 @@ struct MountPointFilter {
 }
 
 impl MountPointFilter {
+    fn from_args(mut args: MultiValue) -> mlua::Result<Self> {
+        if args.len() > 1 {
+            return Err(mlua::Error::runtime(
+                "mountpoints expects at most one argument",
+            ));
+        }
+        let mut filter = match args.pop_front() {
+            None => return Ok(Self::default()),
+            Some(Value::String(prefix)) => Self {
+                prefix: Some(prefix.to_str()?.to_owned()),
+                ..Self::default()
+            },
+            Some(Value::Table(table)) => Self {
+                prefix: table.get("prefix")?,
+                partition: table.get("partition")?,
+                file_type: table.get("type")?,
+            },
+            _ => {
+                return Err(mlua::Error::runtime(
+                    "mountpoints expects a string or filter table",
+                ));
+            }
+        };
+        if let Some(prefix) = &mut filter.prefix {
+            let normalized = normalized_path(prefix).map_err(mlua::Error::external)?;
+            *prefix = normalized.to_string_lossy().into_owned();
+        }
+        if let Some(partition) = &filter.partition {
+            validate_path(partition).map_err(mlua::Error::external)?;
+            if Path::new(partition).components().count() != 1 {
+                return Err(mlua::Error::runtime(
+                    "mountpoints partition must be one path component",
+                ));
+            }
+        }
+        if let Some(file_type) = filter.file_type.as_deref()
+            && !matches!(file_type, "file" | "directory" | "symlink" | "whiteout")
+        {
+            return Err(mlua::Error::runtime(
+                "mountpoints type must be file, directory, symlink, or whiteout",
+            ));
+        }
+        Ok(filter)
+    }
+
     fn matches(&self, point: &ModuleMountPoint) -> bool {
         let prefix_matches = self.prefix.as_ref().is_none_or(|prefix| {
             point.path == *prefix
@@ -90,59 +152,29 @@ impl MountPointFilter {
     }
 }
 
-fn file_type_name(file_type: &crate::framework::mount::NodeFileType) -> &'static str {
+fn file_type_name(file_type: &NodeFileType) -> &'static str {
     match file_type {
-        crate::framework::mount::NodeFileType::RegularFile => "file",
-        crate::framework::mount::NodeFileType::Directory => "directory",
-        crate::framework::mount::NodeFileType::Symlink => "symlink",
-        crate::framework::mount::NodeFileType::Whiteout => "whiteout",
+        NodeFileType::RegularFile => "file",
+        NodeFileType::Directory => "directory",
+        NodeFileType::Symlink => "symlink",
+        NodeFileType::Whiteout => "whiteout",
     }
 }
 
-fn mountpoint_filter(value: Value) -> mlua::Result<MountPointFilter> {
-    let mut filter = MountPointFilter::default();
-    match value {
-        Value::String(prefix) => {
-            let prefix = prefix.to_str()?.to_owned();
-            validate_path(&prefix).map_err(mlua::Error::external)?;
-            filter.prefix = Some(normalize_filter_path(&prefix));
+/// Both queries and all scripts for a module see the same pre-rule snapshot.
+fn cached_mountpoints<'a>(
+    cache: &'a mut Option<Vec<ModuleMountPoint>>,
+    module_dir: &Path,
+    extra_mount: &[String],
+) -> mlua::Result<&'a [ModuleMountPoint]> {
+    match cache {
+        Some(points) => Ok(points),
+        None => {
+            let points = collect_module_mountpoints(module_dir, extra_mount)
+                .map_err(mlua::Error::external)?;
+            Ok(cache.insert(points))
         }
-        Value::Table(table) => {
-            filter.prefix = table.get::<Option<String>>("prefix")?;
-            filter.partition = table.get::<Option<String>>("partition")?;
-            filter.file_type = table.get::<Option<String>>("type")?;
-            if let Some(prefix) = &filter.prefix {
-                validate_path(prefix).map_err(mlua::Error::external)?;
-                filter.prefix = Some(normalize_filter_path(prefix));
-            }
-            if let Some(partition) = &filter.partition {
-                validate_path(partition).map_err(mlua::Error::external)?;
-                if Path::new(partition).components().count() != 1 {
-                    return Err(mlua::Error::runtime(
-                        "mountpoints partition must be one path component",
-                    ));
-                }
-            }
-            if let Some(file_type) = &filter.file_type {
-                if !matches!(file_type.as_str(), "file" | "directory" | "symlink" | "whiteout") {
-                    return Err(mlua::Error::runtime(
-                        "mountpoints type must be file, directory, symlink, or whiteout",
-                    ));
-                }
-            }
-        }
-        _ => return Err(mlua::Error::runtime("mountpoints expects a string or filter table")),
     }
-    Ok(filter)
-}
-
-fn normalize_filter_path(path: &str) -> String {
-    Path::new(path)
-        .components()
-        .filter(|component| *component != Component::CurDir)
-        .collect::<PathBuf>()
-        .to_string_lossy()
-        .into_owned()
 }
 
 fn mountpoint_table(lua: &Lua, point: &ModuleMountPoint) -> mlua::Result<mlua::Table> {
@@ -193,110 +225,79 @@ impl Script<ApiV2> {
         mountpoints: &mut Option<Vec<ModuleMountPoint>>,
     ) -> Result<()> {
         let plan = RefCell::new(plan);
+        let mountpoints = RefCell::new(mountpoints);
+        let globals = self.lua.globals();
         self.lua
             .scope(|scope| {
-                self.lua.globals().raw_set(
-                    "mountpoints",
-                    scope.create_function_mut(|lua, mut args: MultiValue| {
-                        let filter = match args.pop_front() {
-                            None => MountPointFilter::default(),
-                            Some(value) if args.is_empty() => mountpoint_filter(value)?,
-                            Some(_) => {
-                                return Err(mlua::Error::runtime(
-                                    "mountpoints expects at most one argument",
-                                ));
-                            }
-                        };
-                        let points = match mountpoints {
-                            Some(points) => points,
-                            None => mountpoints.insert(
-                                collect_module_mountpoints(module_dir, extra_mount)
-                                    .map_err(mlua::Error::external)?,
-                            ),
-                        };
-                        lua.create_sequence_from(
-                            points
-                                .iter()
-                                .filter(|point| filter.matches(point))
-                                .map(|point| point.path.as_str()),
-                        )
-                    })?,
-                )?;
-                self.lua.globals().raw_set(
-                    "mountinfo",
-                    scope.create_function_mut(|lua, args: MultiValue| {
-                        let path = string_arg(args)?;
-                        let normalized = relative_path(&path, extra_mount)
-                            .map_err(mlua::Error::external)?
-                            .to_string_lossy()
-                            .into_owned();
-                        let points = match mountpoints {
-                            Some(points) => points,
-                            None => mountpoints.insert(
-                                collect_module_mountpoints(module_dir, extra_mount)
-                                    .map_err(mlua::Error::external)?,
-                            ),
-                        };
+                let list = scope.create_function(|lua, args: MultiValue| {
+                    let filter = MountPointFilter::from_args(args)?;
+                    let mut cache = mountpoints.borrow_mut();
+                    let points = cached_mountpoints(&mut cache, module_dir, extra_mount)?;
+                    lua.create_sequence_from(
                         points
                             .iter()
-                            .find(|point| point.path == normalized)
-                            .map(|point| mountpoint_table(lua, point))
-                            .transpose()
-                    })?,
-                )?;
-                self.lua.globals().raw_set(
-                    "skip",
-                    scope.create_function_mut(|_, args: MultiValue| {
-                        if !args.is_empty() {
-                            return Err(mlua::Error::runtime("skip expects no arguments"));
-                        }
-                        **plan.borrow_mut() = ModulePlan {
-                            skip: true,
-                            ..ModulePlan::default()
-                        };
-                        Ok(())
-                    })?,
-                )?;
+                            .filter(|point| filter.matches(point))
+                            .map(|point| point.path.as_str()),
+                    )
+                })?;
+                globals.raw_set("mountpoints", list)?;
+
+                let info = scope.create_function(|lua, args: MultiValue| {
+                    let path = relative_path(&string_arg(args)?, extra_mount)
+                        .map_err(mlua::Error::external)?;
+                    let path = path.to_string_lossy();
+                    let mut cache = mountpoints.borrow_mut();
+                    let points = cached_mountpoints(&mut cache, module_dir, extra_mount)?;
+                    points
+                        .iter()
+                        .find(|point| point.path == path)
+                        .map(|point| mountpoint_table(lua, point))
+                        .transpose()
+                })?;
+                globals.raw_set("mountinfo", info)?;
+
+                let skip = scope.create_function(|_, args: MultiValue| {
+                    if !args.is_empty() {
+                        return Err(mlua::Error::runtime("skip expects no arguments"));
+                    }
+                    **plan.borrow_mut() = ModulePlan {
+                        skip: true,
+                        ..ModulePlan::default()
+                    };
+                    Ok(())
+                })?;
+                globals.raw_set("skip", skip)?;
+
                 for (name, remove) in [("block", false), ("remove", true)] {
                     let plan = &plan;
-                    self.lua.globals().raw_set(
-                        name,
-                        scope.create_function_mut(move |_, args: MultiValue| {
-                            if plan.borrow().skip {
-                                return Ok(());
-                            }
-                            let path = string_arg(args)?;
-                            let path =
-                                relative_path(&path, extra_mount).map_err(mlua::Error::external)?;
-                            if remove {
-                                plan.borrow_mut().removed.insert(path);
-                            } else {
-                                plan.borrow_mut().blocked.insert(path);
-                            }
-                            Ok(())
-                        })?,
-                    )?;
-                }
-                self.lua.globals().raw_set(
-                    "replace",
-                    scope.create_function_mut(|_, args: MultiValue| {
-                        if plan.borrow().skip {
+                    let rule = scope.create_function(move |_, args: MultiValue| {
+                        let mut plan = plan.borrow_mut();
+                        if plan.skip {
                             return Ok(());
                         }
-                        let (source, target) = string_pair(args)?;
-                        validate_path(&source).map_err(mlua::Error::external)?;
-                        if !Path::new(&source).is_absolute() {
-                            return Err(mlua::Error::external(Error::RulePath {
-                                path: source,
-                                reason: "replace source must be absolute",
-                            }));
+                        let path = relative_path(&string_arg(args)?, extra_mount)
+                            .map_err(mlua::Error::external)?;
+                        if remove {
+                            plan.removed.insert(path);
+                        } else {
+                            plan.blocked.insert(path);
                         }
-                        let target =
-                            relative_path(&target, extra_mount).map_err(mlua::Error::external)?;
-                        plan.borrow_mut().replacements.insert(target, source.into());
                         Ok(())
-                    })?,
-                )?;
+                    })?;
+                    globals.raw_set(name, rule)?;
+                }
+
+                let replace = scope.create_function(|_, args: MultiValue| {
+                    let mut plan = plan.borrow_mut();
+                    if plan.skip {
+                        return Ok(());
+                    }
+                    let (source, target) = string_pair(args)?;
+                    plan.replace(source, &target, extra_mount)
+                        .map_err(mlua::Error::external)
+                })?;
+                globals.raw_set("replace", replace)?;
+
                 self.log.phase.set("load");
                 let result = self.callbacks.load.call::<()>(());
                 for name in [
@@ -307,7 +308,7 @@ impl Script<ApiV2> {
                     "remove",
                     "replace",
                 ] {
-                    self.lua.globals().raw_set(name, Value::Nil)?;
+                    globals.raw_set(name, Value::Nil)?;
                 }
                 result
             })

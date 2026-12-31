@@ -44,22 +44,25 @@ impl Extensions {
         if !self.visited.borrow_mut().insert(id.clone()) {
             return Err(Error::DuplicateModuleScan { module: id.clone() });
         }
-        if let Some(scripts) = self.module_scripts.get(id) {
-            let mut mountpoints = None;
-            for script in scripts {
-                script.load_module(
-                    id,
-                    module.mount_path(),
-                    &mut plan,
-                    &self.environment.extra_mount,
-                    &mut mountpoints,
-                )?;
-                if plan.skip {
-                    module.skip_mount();
-                    return Ok(plan);
-                }
+        let Some(scripts) = self.module_scripts.get(id) else {
+            return Ok(plan);
+        };
+
+        let mut mountpoints = None;
+        for script in scripts {
+            script.load_module(
+                id,
+                module.mount_path(),
+                &mut plan,
+                &self.environment.extra_mount,
+                &mut mountpoints,
+            )?;
+            if plan.skip {
+                module.skip_mount();
+                return Ok(plan);
             }
         }
+
         for path in &plan.blocked {
             module.record_rule(path, "block");
         }

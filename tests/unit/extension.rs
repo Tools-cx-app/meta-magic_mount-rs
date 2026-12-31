@@ -7,7 +7,7 @@ use super::*;
 use crate::framework::{mount::collect_module_files, scanner::scan_modules};
 
 impl Extensions {
-    pub(in crate::framework) fn fixture(
+    pub(crate) fn fixture(
         directory: &std::path::Path,
         module_dir: &std::path::Path,
         modules: &[AppModule],

@@ -41,47 +41,11 @@ where
         body: &str,
         environment: &Rc<Environment>,
     ) -> Result<Self> {
-        let lua = Lua::new_with(
-            StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8,
-            LuaOptions::default(),
-        )?;
-        // Keep metadata in __index so every assignment passes through __newindex.
-        for name in ["dofile", "loadfile", "load", "rawset", "setmetatable"] {
-            lua.globals().set(name, Value::Nil)?;
-        }
-        let constants = lua.create_table()?;
-        constants.set("API", A::VERSION)?;
-        constants.set("MODULE", module)?;
-        lua.globals()
-            .set("moduledir", module_dir.to_string_lossy().as_ref())?;
-        let meta = lua.create_table()?;
-        meta.set("__index", constants)?;
-        meta.set("__metatable", false)?;
-        meta.set(
-            "__newindex",
-            lua.create_function(move |_, (table, key, value): (Table, Value, Value)| {
-                if let Value::String(name) = &key {
-                    let name = name.to_str()?;
-                    if matches!(name.as_ref(), "API" | "MODULE") {
-                        return Err(mlua::Error::external(Error::LuaHeader {
-                            field: "API/MODULE",
-                            reason: "immutable header constant",
-                        }));
-                    }
-                    if A::UNAVAILABLE.contains(&name.as_ref()) {
-                        return Err(mlua::Error::external(Error::LuaContract {
-                            api: A::VERSION,
-                            function: name.to_string(),
-                            reason: "unavailable in this API version",
-                        }));
-                    }
-                }
-                table.raw_set(key, value)
-            })?,
-        )?;
+        let lua = Self::sandbox(module_dir)?;
         environment.install(&lua, module)?;
         let log = ScriptLog::install(&lua, path, A::VERSION, module)?;
-        lua.globals().set_metatable(Some(meta))?;
+        Self::install_header(&lua, module)?;
+
         lua.load(body)
             .set_name(format!("@{}", path.display()))
             .set_mode(ChunkMode::Text)
@@ -93,6 +57,54 @@ where
             log,
             callbacks,
         })
+    }
+
+    fn sandbox(module_dir: &Path) -> Result<Lua> {
+        let lua = Lua::new_with(
+            StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8,
+            LuaOptions::default(),
+        )?;
+        let globals = lua.globals();
+        for name in ["dofile", "loadfile", "load", "rawset", "setmetatable"] {
+            globals.set(name, Value::Nil)?;
+        }
+        globals.set("moduledir", module_dir.to_string_lossy().as_ref())?;
+        Ok(lua)
+    }
+
+    fn install_header(lua: &Lua, module: Option<&str>) -> mlua::Result<()> {
+        // Keep header constants in __index so every assignment passes through __newindex.
+        let constants = lua.create_table()?;
+        constants.set("API", A::VERSION)?;
+        constants.set("MODULE", module)?;
+        let meta = lua.create_table()?;
+        meta.set("__index", constants)?;
+        meta.set("__metatable", false)?;
+        let set_global = lua.create_function(|_, (table, key, value): (Table, Value, Value)| {
+            if let Value::String(name) = &key {
+                Self::validate_global(&name.to_str()?)?;
+            }
+            table.raw_set(key, value)
+        })?;
+        meta.set("__newindex", set_global)?;
+        lua.globals().set_metatable(Some(meta))
+    }
+
+    fn validate_global(name: &str) -> mlua::Result<()> {
+        if matches!(name, "API" | "MODULE") {
+            return Err(mlua::Error::external(Error::LuaHeader {
+                field: "API/MODULE",
+                reason: "immutable header constant",
+            }));
+        }
+        if A::UNAVAILABLE.contains(&name) {
+            return Err(mlua::Error::external(Error::LuaContract {
+                api: A::VERSION,
+                function: name.to_owned(),
+                reason: "unavailable in this API version",
+            }));
+        }
+        Ok(())
     }
 
     pub(super) fn error(&self, phase: &'static str, module: Option<&str>, source: Error) -> Error {

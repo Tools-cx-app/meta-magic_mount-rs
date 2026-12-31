@@ -10,10 +10,10 @@ use std::rc::Rc;
 use mlua::{IntoLua, Lua, LuaSerdeExt, MultiValue, Result, Value};
 use rustc_hash::FxHashSet;
 
+use super::path;
 use crate::framework::config::Config;
 use crate::framework::mount::read_blocklist;
 use crate::framework::scanner::{AppModule, ModuleInfo};
-use super::path;
 use crate::platform::system::System;
 
 #[derive(Clone, Copy)]
@@ -27,11 +27,36 @@ enum FileQuery {
     Mode,
 }
 
-fn one_string(mut args: MultiValue, name: &'static str) -> mlua::Result<String> {
-    let (Some(Value::String(value)), None) = (args.pop_front(), args.pop_front()) else {
-        return Err(mlua::Error::runtime(format!("{name} expects one string")));
-    };
-    Ok(value.to_str()?.to_owned())
+impl FileQuery {
+    fn read(self, lua: &Lua, name: &str, path: &Path) -> Result<Value> {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(match self {
+                    Self::Exists | Self::IsFile | Self::IsDir | Self::IsSymlink => {
+                        Value::Boolean(false)
+                    }
+                    Self::Type | Self::Size | Self::Mode => Value::Nil,
+                });
+            }
+            Err(error) => {
+                return Err(mlua::Error::runtime(format!(
+                    "{name} cannot inspect {path:?}: {error}"
+                )));
+            }
+        };
+        match self {
+            Self::Exists => Ok(Value::Boolean(true)),
+            Self::IsFile => Ok(Value::Boolean(metadata.is_file())),
+            Self::IsDir => Ok(Value::Boolean(metadata.is_dir())),
+            Self::IsSymlink => Ok(Value::Boolean(metadata.is_symlink())),
+            Self::Type => file_type(&metadata.file_type()).into_lua(lua),
+            Self::Size => i64::try_from(metadata.len())
+                .map(Value::Integer)
+                .map_err(|_| mlua::Error::runtime("file size exceeds Lua integer range")),
+            Self::Mode => Ok(Value::Integer(metadata.mode().into())),
+        }
+    }
 }
 
 fn file_type(file_type: &FileType) -> &'static str {
@@ -46,11 +71,7 @@ fn file_type(file_type: &FileType) -> &'static str {
     }
 }
 
-fn resolve_file_path(
-    module_dir: &Path,
-    current_module: Option<&Path>,
-    input: &str,
-) -> mlua::Result<PathBuf> {
+fn resolve_file_path(module_dir: &Path, base: &Path, input: &str) -> Result<PathBuf> {
     if input.is_empty() || input.chars().any(char::is_control) {
         return Err(mlua::Error::runtime(
             "file path is empty or contains a control character",
@@ -61,34 +82,28 @@ fn resolve_file_path(
         .components()
         .any(|component| component == Component::ParentDir)
     {
-        return Err(mlua::Error::runtime("file path cannot contain parent components"));
-    }
-    let resolved = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        current_module.unwrap_or(module_dir).join(path)
-    };
-    if !resolved.starts_with(module_dir) {
         return Err(mlua::Error::runtime(
-            "file path is outside the module directory",
+            "file path cannot contain parent components",
         ));
     }
-    let relative = resolved.strip_prefix(module_dir).map_err(|_| {
-        mlua::Error::runtime("file path is outside the module directory")
-    })?;
+    let resolved = base.join(path);
+    let relative = resolved
+        .strip_prefix(module_dir)
+        .map_err(|_| mlua::Error::runtime("file path is outside the module directory"))?;
+
+    // Only the final entry may be a symlink. Queries inspect the link itself.
     let mut cursor = module_dir.to_owned();
-    let mut components = relative.components().peekable();
-    while let Some(component) = components.next() {
-        cursor.push(component.as_os_str());
-        if components.peek().is_some() {
-            let metadata = fs::symlink_metadata(&cursor).map_err(|error| {
-                mlua::Error::runtime(format!("cannot inspect path component {cursor:?}: {error}"))
-            })?;
-            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
-                return Err(mlua::Error::runtime(
-                    "file path cannot traverse a symlink or non-directory",
-                ));
-            }
+    let mut parents = relative.components();
+    parents.next_back();
+    for component in parents {
+        cursor.push(component);
+        let metadata = fs::symlink_metadata(&cursor).map_err(|error| {
+            mlua::Error::runtime(format!("cannot inspect path component {cursor:?}: {error}"))
+        })?;
+        if !metadata.is_dir() {
+            return Err(mlua::Error::runtime(
+                "file path cannot traverse a symlink or non-directory",
+            ));
         }
     }
     Ok(resolved)
@@ -154,8 +169,15 @@ impl Environment {
     }
 
     pub(super) fn install(self: &Rc<Self>, lua: &Lua, module: Option<&str>) -> Result<()> {
+        let current = module.and_then(|id| self.module(id));
         path::install(lua)?;
-        self.install_file_queries(lua, module)?;
+        self.install_file_queries(lua, current)?;
+        self.install_system_queries(lua)?;
+        self.install_module_queries(lua, current.cloned())?;
+        self.install_config_queries(lua)
+    }
+
+    fn install_system_queries(self: &Rc<Self>, lua: &Lua) -> Result<()> {
         self.query(lua, "sdk", |lua, env| env.system.sdk().into_lua(lua))?;
         self.query(lua, "arch", |lua, _| std::env::consts::ARCH.into_lua(lua))?;
         self.query(lua, "kernel", |lua, env| env.system.kernel().into_lua(lua))?;
@@ -165,8 +187,14 @@ impl Environment {
         })?;
         self.lookup(lua, "getprop", |lua, env, key| {
             env.system.getprop(key).into_lua(lua)
-        })?;
+        })
+    }
 
+    fn install_module_queries(
+        self: &Rc<Self>,
+        lua: &Lua,
+        current: Option<Rc<ModuleInfo>>,
+    ) -> Result<()> {
         self.query(lua, "modules", |lua, env| {
             lua.create_sequence_from(env.modules.iter().map(|info| info.id.as_str()))
                 .map(Value::Table)
@@ -187,11 +215,12 @@ impl Environment {
                 .map(|info| info.source_path.as_str())
                 .into_lua(lua)
         })?;
-        let current = module.and_then(|id| self.module(id)).cloned();
         self.query(lua, "current_module", move |lua, env| {
             env.module_info(lua, current.as_deref())
-        })?;
+        })
+    }
 
+    fn install_config_queries(self: &Rc<Self>, lua: &Lua) -> Result<()> {
         self.query(lua, "partitions", |lua, env| {
             lua.create_sequence_from(
                 std::iter::once("system").chain(env.partitions.iter().map(String::as_str)),
@@ -218,10 +247,11 @@ impl Environment {
         self.query(lua, "config", |lua, env| lua.to_value(&env.config))
     }
 
-    fn install_file_queries(&self, lua: &Lua, module: Option<&str>) -> Result<()> {
-        let current = module
-            .and_then(|id| self.module(id))
-            .map(|info| info.source_path.clone());
+    fn install_file_queries(
+        self: &Rc<Self>,
+        lua: &Lua,
+        current: Option<&Rc<ModuleInfo>>,
+    ) -> Result<()> {
         for (name, query) in [
             ("exists", FileQuery::Exists),
             ("is_file", FileQuery::IsFile),
@@ -231,47 +261,14 @@ impl Environment {
             ("file_size", FileQuery::Size),
             ("file_mode", FileQuery::Mode),
         ] {
-            let module_dir = self.module_dir.clone();
-            let current = current.clone();
-            lua.globals().set(
-                name,
-                lua.create_function(move |lua, args: MultiValue| {
-                    let path = one_string(args, name)?;
-                    let path = resolve_file_path(&module_dir, current.as_deref(), &path)?;
-                    let metadata = match fs::symlink_metadata(&path) {
-                        Ok(metadata) => metadata,
-                        Err(error) if error.kind() == ErrorKind::NotFound => {
-                            return Ok(match query {
-                                FileQuery::Exists
-                                | FileQuery::IsFile
-                                | FileQuery::IsDir
-                                | FileQuery::IsSymlink => Value::Boolean(false),
-                                FileQuery::Type | FileQuery::Size | FileQuery::Mode => Value::Nil,
-                            });
-                        }
-                        Err(error) => {
-                            return Err(mlua::Error::runtime(format!(
-                                "{name} cannot inspect {path:?}: {error}"
-                            )));
-                        }
-                    };
-                    Ok(match query {
-                        FileQuery::Exists => Value::Boolean(true),
-                        FileQuery::IsFile => Value::Boolean(metadata.file_type().is_file()),
-                        FileQuery::IsDir => Value::Boolean(metadata.file_type().is_dir()),
-                        FileQuery::IsSymlink => Value::Boolean(metadata.file_type().is_symlink()),
-                        FileQuery::Type => {
-                            Value::String(lua.create_string(file_type(&metadata.file_type()))?)
-                        }
-                        FileQuery::Size => Value::Integer(
-                            i64::try_from(metadata.len()).map_err(|_| {
-                                mlua::Error::runtime("file size exceeds Lua integer range")
-                            })?,
-                        ),
-                        FileQuery::Mode => Value::Integer(i64::from(metadata.mode())),
-                    })
-                })?,
-            )?;
+            let current = current.cloned();
+            self.lookup(lua, name, move |lua, env, input| {
+                let base = current.as_ref().map_or(env.module_dir.as_path(), |info| {
+                    Path::new(&info.source_path)
+                });
+                let path = resolve_file_path(&env.module_dir, base, input)?;
+                query.read(lua, name, &path)
+            })?;
         }
         Ok(())
     }
