@@ -96,19 +96,19 @@ fn resolve_file_path(
 
 /// The same boot inputs drive all script VMs and mount collection. Never expose
 /// mutable mount results: their values would depend on script execution order.
-pub(in crate::framework) struct Environment {
-    pub(in crate::framework) config: Config,
+pub(crate) struct Environment {
+    pub(crate) config: Config,
     module_dir: PathBuf,
-    pub(in crate::framework) partitions: Vec<String>,
-    pub(in crate::framework) extra_mount: Vec<String>,
-    pub(in crate::framework) blocklist: FxHashSet<String>,
+    pub(crate) partitions: Vec<String>,
+    pub(crate) extra_mount: Vec<String>,
+    pub(crate) blocklist: FxHashSet<String>,
     modules: Vec<Rc<ModuleInfo>>,
     framework: Option<&'static str>,
     system: System,
 }
 
 impl Environment {
-    pub(in crate::framework) fn new(
+    pub(crate) fn new(
         module_dir: &Path,
         modules: &[AppModule],
         config: Config,

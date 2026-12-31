@@ -21,7 +21,7 @@ pub enum BindPhase {
     After,
 }
 
-pub(in crate::framework::extension) struct ApiV1 {
+pub(crate) struct ApiV1 {
     before: Option<Function>,
     after: Option<Function>,
 }
@@ -40,7 +40,7 @@ impl Api for ApiV1 {
 }
 
 impl Script<ApiV1> {
-    pub(in crate::framework::extension) fn bind_mounts(
+    pub(crate) fn bind_mounts(
         &self,
         phase: BindPhase,
         commands: &mut Vec<BindMount>,

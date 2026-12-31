@@ -199,7 +199,7 @@ fn collect_contribution(
 
 /// Lists the module's original candidates using the same marker handling as collection.
 #[derive(Clone, Debug)]
-pub(in crate::framework) struct ModuleMountPoint {
+pub(crate) struct ModuleMountPoint {
     pub path: String,
     pub partition: String,
     pub source: PathBuf,
@@ -209,7 +209,7 @@ pub(in crate::framework) struct ModuleMountPoint {
     pub opaque: bool,
 }
 
-pub(in crate::framework) fn collect_module_mountpoints(
+pub(crate) fn collect_module_mountpoints(
     module_dir: &Path,
     extra_mount: &[String],
 ) -> Result<Vec<ModuleMountPoint>> {
@@ -245,7 +245,7 @@ pub(in crate::framework) fn collect_module_mountpoints(
     Ok(points)
 }
 
-pub(in crate::framework) fn read_blocklist(modules_dir: &Path) -> FxHashSet<String> {
+pub(crate) fn read_blocklist(modules_dir: &Path) -> FxHashSet<String> {
     let path = modules_dir.join(env!("MODULE_ID")).join("metainstall.sh");
     let script = match fs::read_to_string(&path) {
         Ok(script) => script,

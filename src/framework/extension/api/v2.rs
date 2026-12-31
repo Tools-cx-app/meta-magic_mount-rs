@@ -157,7 +157,7 @@ fn mountpoint_table(lua: &Lua, point: &ModuleMountPoint) -> mlua::Result<mlua::T
     Ok(table)
 }
 
-pub(in crate::framework::extension) struct ApiV2 {
+pub(crate) struct ApiV2 {
     load: Function,
 }
 
@@ -184,7 +184,7 @@ impl Api for ApiV2 {
 }
 
 impl Script<ApiV2> {
-    pub(in crate::framework::extension) fn load_module(
+    pub(crate) fn load_module(
         &self,
         module: &str,
         module_dir: &Path,
