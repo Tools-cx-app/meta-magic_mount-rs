@@ -1,4 +1,4 @@
-# Copyright (C) 2026 meta-magic_mount-rs developers
+# Copyright (C) 2027 meta-magic_mount-rs developers
 # SPDX-License-Identifier: GPL-v3
 
 [header]
@@ -20,9 +20,9 @@ excludes = [
   "webui/*.json",
   "webui/pnpm-lock.yaml",
   "webui/src/locales/*.json",
-  "module.yaml"
+  "module.yaml",
 ]
 
 [props]
-inception_year = 2026
+inception_year = 2027
 copyright_owner = "meta-magic_mount-rs developers"

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 meta-magic_mount-rs developers
+// Copyright (C) 2027 meta-magic_mount-rs developers
 // SPDX-License-Identifier: GPL-v3
 
 use crate::framework::error::{Error, Result};
