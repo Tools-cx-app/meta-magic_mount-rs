@@ -24,14 +24,16 @@ impl Node {
             NodeFileType::from(metadata.file_type())
         };
         let directory = file_type == NodeFileType::Directory;
+        let opaque = directory && Self::dir_is_opaque(path);
+        let replace = opaque || (directory && path.join(paths::REPLACE_DIR_FILE_NAME).exists());
         Ok(Self {
             name: name.into(),
             file_type,
             children: FxHashMap::default(),
             module_path: Some(path.into()),
-            replace: directory && Self::dir_is_replace(path),
+            replace,
             remove: directory && path.join(paths::REMOVE_DIR_FILE_NAME).exists(),
-            opaque: directory && Self::dir_is_opaque(path),
+            opaque,
             skip: Self::dir_is_skip(path),
         })
     }
@@ -106,21 +108,7 @@ impl Node {
     where
         P: AsRef<Path>,
     {
-        lgetxattr(&path, paths::REPLACE_DIR_XATTR)
-            .is_ok_and(|s| String::from_utf8_lossy(&s) == "y")
-    }
-
-    fn dir_is_replace<P>(path: P) -> bool
-    where
-        P: AsRef<Path>,
-    {
-        if Self::dir_is_opaque(&path) {
-            true
-        } else if path.as_ref().join(paths::REPLACE_DIR_FILE_NAME).exists() {
-            true
-        } else {
-            false
-        }
+        lgetxattr(&path, paths::REPLACE_DIR_XATTR).is_ok_and(|s| String::from_utf8_lossy(&s) == "y")
     }
 
     fn dir_is_skip<P>(path: P) -> bool
