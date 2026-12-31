@@ -191,6 +191,69 @@ function before() assert(kernel() == release and sdk() == tonumber(getprop('ro.b
 }
 
 #[test]
+fn api2_mountpoints_support_filters_and_metadata() {
+    let (root, module, scripts) = mountpoints_fixture();
+    fs::create_dir_all(module.join("system/etc/subdir")).unwrap();
+    fs::write(module.join("system/etc/file"), "hello").unwrap();
+    fs::write(module.join("system/etc/subdir/nested"), "nested").unwrap();
+    std::os::unix::fs::symlink("file", module.join("system/etc/link")).unwrap();
+    fs::write(
+        scripts.join("rules.lua"),
+        r#"API = 2
+MODULE = 'example'
+function load()
+    local scoped = mountpoints('system/etc')
+    assert(#scoped == 5 and scoped[1] == 'system/etc' and scoped[2] == 'system/etc/file')
+    local files = mountpoints({ prefix = 'system/etc', type = 'file' })
+    assert(#files == 2 and files[1] == 'system/etc/file')
+    local info = mountinfo('system/./etc/file')
+    assert(info.path == 'system/etc/file')
+    assert(info.partition == 'system' and info.type == 'file')
+    assert(info.source == module_path(MODULE) .. '/system/etc/file')
+    assert(not info.replace and not info.remove and not info.opaque)
+    assert(mountinfo('system/etc/missing') == nil)
+end
+"#,
+    )
+    .unwrap();
+    let mut modules = scan_modules(root.path());
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    collect_module_files(&mut modules, &hooks).unwrap();
+}
+
+#[test]
+fn file_metadata_and_path_tools_are_read_only_and_scoped() {
+    let (root, module, scripts) = mountpoints_fixture();
+    fs::create_dir_all(module.join("system/etc/dir")).unwrap();
+    fs::write(module.join("system/etc/file"), "hello").unwrap();
+    std::os::unix::fs::symlink("file", module.join("system/etc/link")).unwrap();
+    fs::write(
+        scripts.join("rules.lua"),
+        r#"API = 2
+MODULE = 'example'
+assert(exists('system/etc/file'))
+assert(is_file('system/etc/file') and not is_dir('system/etc/file'))
+assert(is_dir('system/etc/dir'))
+assert(is_symlink('system/etc/link') and file_type('system/etc/link') == 'symlink')
+assert(file_type('system/etc/file') == 'file' and file_size('system/etc/file') == 5)
+assert(file_type('system/etc/dir') == 'directory')
+assert(not exists('system/etc/missing') and file_type('system/etc/missing') == nil)
+assert(not pcall(exists, '../outside'))
+assert(not pcall(exists, '/tmp'))
+assert(path.normalize('a//./b/../c') == 'a/c')
+assert(path.join('a', 'b', '..', 'c') == 'a/c')
+assert(path.basename('/a/b/') == 'b' and path.dirname('a/b') == 'a')
+assert(path.relative('a/b/c', 'a/d') == '../b/c')
+function load() end
+"#,
+    )
+    .unwrap();
+    let mut modules = scan_modules(root.path());
+    let hooks = Extensions::fixture(&scripts, root.path(), &modules, &[], &[]).unwrap();
+    collect_module_files(&mut modules, &hooks).unwrap();
+}
+
+#[test]
 fn lua_logging_tracks_the_calling_phase_and_preserves_print_arguments() {
     use log::{Level, LevelFilter, Log, Metadata, Record};
 
@@ -802,6 +865,13 @@ fn api2_validates_path_arguments_and_only_runs_for_eligible_modules() {
         "mountpoints(true)",
         "mountpoints(nil)",
         "mountpoints('system', 'etc')",
+        "mountpoints('system', 'etc')",
+        "mountpoints({ type = 'invalid' })",
+        "mountpoints({ partition = 'system/etc' })",
+        "mountpoints({ prefix = '../system' })",
+        "mountinfo('other/a')",
+        "mountinfo('../system/a')",
+        "mountinfo(1)",
         "bind_mount('/source', '/system/a')",
         "API = 1",
         "MODULE = 'other'",

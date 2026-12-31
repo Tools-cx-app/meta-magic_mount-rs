@@ -31,6 +31,7 @@ impl Node {
             module_path: Some(path.into()),
             replace: directory && Self::dir_is_replace(path),
             remove: directory && path.join(paths::REMOVE_DIR_FILE_NAME).exists(),
+            opaque: directory && Self::dir_is_opaque(path),
             skip: Self::dir_is_skip(path),
         })
     }
@@ -101,16 +102,24 @@ impl Node {
         Ok(())
     }
 
+    fn dir_is_opaque<P>(path: P) -> bool
+    where
+        P: AsRef<Path>,
+    {
+        lgetxattr(&path, paths::REPLACE_DIR_XATTR)
+            .is_ok_and(|s| String::from_utf8_lossy(&s) == "y")
+    }
+
     fn dir_is_replace<P>(path: P) -> bool
     where
         P: AsRef<Path>,
     {
-        if lgetxattr(&path, paths::REPLACE_DIR_XATTR)
-            .is_ok_and(|s| String::from_utf8_lossy(&s) == "y")
-        {
+        if Self::dir_is_opaque(&path) {
+            true
+        } else if path.as_ref().join(paths::REPLACE_DIR_FILE_NAME).exists() {
             true
         } else {
-            path.as_ref().join(paths::REPLACE_DIR_FILE_NAME).exists()
+            false
         }
     }
 
@@ -189,26 +198,51 @@ fn collect_contribution(
 }
 
 /// Lists the module's original candidates using the same marker handling as collection.
+#[derive(Clone, Debug)]
+pub(in crate::framework) struct ModuleMountPoint {
+    pub path: String,
+    pub partition: String,
+    pub source: PathBuf,
+    pub file_type: NodeFileType,
+    pub replace: bool,
+    pub remove: bool,
+    pub opaque: bool,
+}
+
 pub(in crate::framework) fn collect_module_mountpoints(
     module_dir: &Path,
     extra_mount: &[String],
-) -> Result<Vec<String>> {
-    fn visit(node: &Node, parent: &Path, paths: &mut Vec<String>) {
+) -> Result<Vec<ModuleMountPoint>> {
+    fn visit(node: &Node, parent: &Path, points: &mut Vec<ModuleMountPoint>) {
         let path = parent.join(&node.name);
-        paths.push(path.to_string_lossy().into_owned());
+        let path_string = path.to_string_lossy().into_owned();
+        let partition = path
+            .components()
+            .next()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        points.push(ModuleMountPoint {
+            path: path_string,
+            partition,
+            source: node.module_path.clone().unwrap_or_default(),
+            file_type: node.file_type.clone(),
+            replace: node.replace,
+            remove: node.remove,
+            opaque: node.opaque,
+        });
         for child in node.children.values() {
-            visit(child, &path, paths);
+            visit(child, &path, points);
         }
     }
 
     let contribution = collect_contribution(module_dir, &ModulePlan::default(), extra_mount)?;
-    let mut paths = Vec::new();
+    let mut points = Vec::new();
     for node in contribution.children.values() {
-        visit(node, Path::new(""), &mut paths);
+        visit(node, Path::new(""), &mut points);
     }
-    paths.sort();
-    paths.dedup();
-    Ok(paths)
+    points.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    points.dedup_by(|left, right| left.path == right.path);
+    Ok(points)
 }
 
 pub(in crate::framework) fn read_blocklist(modules_dir: &Path) -> FxHashSet<String> {

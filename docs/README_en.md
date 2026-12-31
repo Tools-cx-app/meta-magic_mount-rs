@@ -190,7 +190,7 @@ These functions are available only inside the `load()` callback:
 
 | Function                  | Behavior                                                                                                                                                                                                            |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mountpoints()`           | Return a sorted, deduplicated array of this module's candidate mount paths before Lua rules are applied. Takes no arguments; paths are module-relative and can be passed directly to functions such as `block`.       |
+| `mountpoints([filter])`   | Return a sorted, deduplicated array of this module's candidate mount paths before Lua rules are applied. A string prefix or filter table can narrow the result; paths can be passed directly to functions such as `block`. |
 | `skip()`                  | Skip all mount content scanning and mounting for the module, clear its rules, ignore subsequent rules, and stop later scripts for that module. Takes no arguments, is idempotent, and creates no `skip_mount` file. |
 | `block(path)`             | Exclude only this module's contribution at a file or directory path, preserving original system content and other modules' contributions.                                                                           |
 | `replace(source, target)` | Replace a module-relative target with an absolute regular file or directory. Directories replace contents as a whole. The last declaration for a target wins; source symlinks and special devices are rejected.     |
@@ -201,6 +201,10 @@ Paths are relative to the module root and must start with `system` or an eligibl
 `mountpoints()` recursively lists this module's candidates under `system/` and eligible `extra_mount` partitions, including partition roots, subdirectories, regular files, and symlinks. It does not traverse symlink targets. Module metadata, unconfigured top-level directories, and `.replace` / `.remove` marker files are excluded. A directory marked with `.remove` retains its own path but excludes its descendants; directories marked with `.replace` or `trusted.overlay.opaque=y` still list their contents.
 
 The first call scans and caches a snapshot shared by later calls and other scripts for the same module. Each call returns an independent Lua table. `block`, `remove`, `replace`, and `skip` do not change the snapshot, and targets introduced by rules are not added. An empty module returns an empty array; a scan failure stops the callback and reports the script, module, and cause. Calling `skip()` without calling `mountpoints()` still skips the module before scanning its mount content. Candidates have not yet passed through Lua rules or merging with other modules, so they are not guaranteed to be mounted.
+
+`mountpoints(filter)` accepts a string prefix or a filter table. A string is shorthand for `{ prefix = filter }`; the table supports `prefix`, `partition` and `type`, where `type` is `file`, `directory`, `symlink` or `whiteout`. For example, `mountpoints({ prefix = "system/etc", type = "file" })`.
+
+`mountinfo(path)` returns a candidate node table with `path`, `partition`, `type`, `source`, `replace`, `remove` and `opaque`. It returns `nil` for a missing candidate. It only reads the current module's original candidate snapshot and never includes targets added by rules.
 
 For example, exclude content or skip the entire module based on its candidate paths:
 
@@ -263,6 +267,12 @@ function load()
     end
 end
 ```
+
+### **File metadata and path tools**
+
+API 1 and API 2 provide read-only file queries: `exists(path)`, `is_file(path)`, `is_dir(path)`, `is_symlink(path)`, `file_type(path)`, `file_size(path)` and `file_mode(path)`. Relative paths in API 2 resolve from the current module directory; API 1 resolves them from `moduledir`. Absolute paths must remain under `moduledir`. Queries use symlink metadata and do not follow the final symlink; intermediate components cannot traverse symlinks. Missing files return `false` or `nil`; invalid or out-of-scope paths raise an error.
+
+The global `path` table provides pure string operations: `path.join(...)`, `path.normalize(path)`, `path.basename(path)`, `path.dirname(path)` and `path.relative(path, base)`. They do not access the filesystem. `normalize()` handles `.` and `..`; rule functions continue to reject `..` paths.
 
 ### **Script logging**
 

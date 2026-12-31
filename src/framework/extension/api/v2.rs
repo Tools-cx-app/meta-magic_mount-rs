@@ -11,7 +11,7 @@ use rustc_hash::FxHashSet;
 use super::{Api, string_pair, validate_path};
 use crate::framework::error::{Error, Result};
 use crate::framework::extension::core::Script;
-use crate::framework::mount::collect_module_mountpoints;
+use crate::framework::mount::{ModuleMountPoint, collect_module_mountpoints};
 
 #[derive(Debug, Default)]
 pub struct ModulePlan {
@@ -62,6 +62,101 @@ fn string_arg(mut args: MultiValue) -> mlua::Result<String> {
     }
 }
 
+#[derive(Default)]
+struct MountPointFilter {
+    prefix: Option<String>,
+    partition: Option<String>,
+    file_type: Option<String>,
+}
+
+impl MountPointFilter {
+    fn matches(&self, point: &ModuleMountPoint) -> bool {
+        let prefix_matches = self.prefix.as_ref().is_none_or(|prefix| {
+            point.path == *prefix
+                || point
+                    .path
+                    .strip_prefix(prefix)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+        });
+        let partition_matches = self
+            .partition
+            .as_ref()
+            .is_none_or(|partition| point.partition == *partition);
+        let type_matches = self
+            .file_type
+            .as_ref()
+            .is_none_or(|file_type| file_type == file_type_name(&point.file_type));
+        prefix_matches && partition_matches && type_matches
+    }
+}
+
+fn file_type_name(file_type: &crate::framework::mount::NodeFileType) -> &'static str {
+    match file_type {
+        crate::framework::mount::NodeFileType::RegularFile => "file",
+        crate::framework::mount::NodeFileType::Directory => "directory",
+        crate::framework::mount::NodeFileType::Symlink => "symlink",
+        crate::framework::mount::NodeFileType::Whiteout => "whiteout",
+    }
+}
+
+fn mountpoint_filter(value: Value) -> mlua::Result<MountPointFilter> {
+    let mut filter = MountPointFilter::default();
+    match value {
+        Value::String(prefix) => {
+            let prefix = prefix.to_str()?.to_owned();
+            validate_path(&prefix).map_err(mlua::Error::external)?;
+            filter.prefix = Some(normalize_filter_path(&prefix));
+        }
+        Value::Table(table) => {
+            filter.prefix = table.get::<Option<String>>("prefix")?;
+            filter.partition = table.get::<Option<String>>("partition")?;
+            filter.file_type = table.get::<Option<String>>("type")?;
+            if let Some(prefix) = &filter.prefix {
+                validate_path(prefix).map_err(mlua::Error::external)?;
+                filter.prefix = Some(normalize_filter_path(prefix));
+            }
+            if let Some(partition) = &filter.partition {
+                validate_path(partition).map_err(mlua::Error::external)?;
+                if Path::new(partition).components().count() != 1 {
+                    return Err(mlua::Error::runtime(
+                        "mountpoints partition must be one path component",
+                    ));
+                }
+            }
+            if let Some(file_type) = &filter.file_type {
+                if !matches!(file_type.as_str(), "file" | "directory" | "symlink" | "whiteout") {
+                    return Err(mlua::Error::runtime(
+                        "mountpoints type must be file, directory, symlink, or whiteout",
+                    ));
+                }
+            }
+        }
+        _ => return Err(mlua::Error::runtime("mountpoints expects a string or filter table")),
+    }
+    Ok(filter)
+}
+
+fn normalize_filter_path(path: &str) -> String {
+    Path::new(path)
+        .components()
+        .filter(|component| *component != Component::CurDir)
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn mountpoint_table(lua: &Lua, point: &ModuleMountPoint) -> mlua::Result<mlua::Table> {
+    let table = lua.create_table()?;
+    table.set("path", point.path.as_str())?;
+    table.set("partition", point.partition.as_str())?;
+    table.set("type", file_type_name(&point.file_type))?;
+    table.set("source", point.source.to_string_lossy().as_ref())?;
+    table.set("replace", point.replace)?;
+    table.set("remove", point.remove)?;
+    table.set("opaque", point.opaque)?;
+    Ok(table)
+}
+
 pub(in crate::framework::extension) struct ApiV2 {
     load: Function,
 }
@@ -95,25 +190,58 @@ impl Script<ApiV2> {
         module_dir: &Path,
         plan: &mut ModulePlan,
         extra_mount: &[String],
-        mountpoints: &mut Option<Vec<String>>,
+        mountpoints: &mut Option<Vec<ModuleMountPoint>>,
     ) -> Result<()> {
         let plan = RefCell::new(plan);
         self.lua
             .scope(|scope| {
                 self.lua.globals().raw_set(
                     "mountpoints",
-                    scope.create_function_mut(|lua, args: MultiValue| {
-                        if !args.is_empty() {
-                            return Err(mlua::Error::runtime("mountpoints expects no arguments"));
-                        }
-                        let paths = match mountpoints {
-                            Some(paths) => paths,
+                    scope.create_function_mut(|lua, mut args: MultiValue| {
+                        let filter = match args.pop_front() {
+                            None => MountPointFilter::default(),
+                            Some(value) if args.is_empty() => mountpoint_filter(value)?,
+                            Some(_) => {
+                                return Err(mlua::Error::runtime(
+                                    "mountpoints expects at most one argument",
+                                ));
+                            }
+                        };
+                        let points = match mountpoints {
+                            Some(points) => points,
                             None => mountpoints.insert(
                                 collect_module_mountpoints(module_dir, extra_mount)
                                     .map_err(mlua::Error::external)?,
                             ),
                         };
-                        lua.create_sequence_from(paths.iter().map(String::as_str))
+                        lua.create_sequence_from(
+                            points
+                                .iter()
+                                .filter(|point| filter.matches(point))
+                                .map(|point| point.path.as_str()),
+                        )
+                    })?,
+                )?;
+                self.lua.globals().raw_set(
+                    "mountinfo",
+                    scope.create_function_mut(|lua, args: MultiValue| {
+                        let path = string_arg(args)?;
+                        let normalized = relative_path(&path, extra_mount)
+                            .map_err(mlua::Error::external)?
+                            .to_string_lossy()
+                            .into_owned();
+                        let points = match mountpoints {
+                            Some(points) => points,
+                            None => mountpoints.insert(
+                                collect_module_mountpoints(module_dir, extra_mount)
+                                    .map_err(mlua::Error::external)?,
+                            ),
+                        };
+                        points
+                            .iter()
+                            .find(|point| point.path == normalized)
+                            .map(|point| mountpoint_table(lua, point))
+                            .transpose()
                     })?,
                 )?;
                 self.lua.globals().raw_set(
@@ -171,7 +299,14 @@ impl Script<ApiV2> {
                 )?;
                 self.log.phase.set("load");
                 let result = self.callbacks.load.call::<()>(());
-                for name in ["mountpoints", "skip", "block", "remove", "replace"] {
+                for name in [
+                    "mountpoints",
+                    "mountinfo",
+                    "skip",
+                    "block",
+                    "remove",
+                    "replace",
+                ] {
                     self.lua.globals().raw_set(name, Value::Nil)?;
                 }
                 result

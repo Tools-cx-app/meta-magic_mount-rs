@@ -6,6 +6,7 @@ mod core;
 mod environment;
 mod header;
 mod logging;
+mod path;
 
 use std::cell::RefCell;
 use std::rc::Rc;

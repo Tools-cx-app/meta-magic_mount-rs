@@ -190,7 +190,7 @@ end
 
 | 函数                      | 行为                                                                                                                             |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `mountpoints()`           | 返回当前模块应用 Lua 规则前的挂载候选相对路径数组，按路径排序并去重。无参数，可直接遍历后传给 `block` 等函数。                     |
+| `mountpoints([filter])`   | 返回当前模块应用 Lua 规则前的挂载候选相对路径数组，按路径排序并去重。可用字符串前缀或过滤表筛选，可直接遍历后传给 `block` 等函数。 |
 | `skip()`                  | 跳过整个模块的挂载扫描与挂载，清空其全部规则，忽略后续规则，并停止同模块后续脚本。无参数、可重复调用，不创建 `skip_mount` 文件。 |
 | `block(path)`             | 仅排除当前模块在该文件或目录路径的贡献，保留系统原内容和其他模块贡献。                                                           |
 | `replace(source, target)` | 用绝对路径的普通文件或目录替换模块相对目标；目录整体替换。同一目标最后一次声明生效，源不能是符号链接或特殊设备。                 |
@@ -201,6 +201,12 @@ end
 `mountpoints()` 递归列出当前模块 `system/` 和有效 `extra_mount` 下的候选内容，包括分区根目录、子目录、普通文件和符号链接；不遍历符号链接指向的内容。不包含模块元数据、未配置的顶层目录或 `.replace`、`.remove` 标记文件。被 `.remove` 标记的目录保留目录自身路径，但不列出其子内容；`.replace` 和 `trusted.overlay.opaque=y` 目录仍列出子内容。
 
 首次调用时才扫描并缓存快照，同一模块的后续调用和其他脚本共用该快照，但每次返回独立的 Lua table。`block`、`remove`、`replace`、`skip` 不改变快照，规则新增的目标也不会加入其中。没有候选内容时返回空数组；扫描失败会终止回调并报告脚本、模块及错误原因。不调用 `mountpoints()` 就直接 `skip()`，仍可在扫描挂载内容前跳过模块。候选路径尚未经过 Lua 规则处理或模块间合并，因此不保证最终挂载。
+
+`mountpoints(filter)` 支持字符串前缀或过滤表。字符串等价于 `{ prefix = filter }`；过滤表可使用 `prefix`、`partition` 和 `type`，其中 `type` 为 `file`、`directory`、`symlink` 或 `whiteout`。例如 `mountpoints({ prefix = "system/etc", type = "file" })`。
+
+`mountinfo(path)` 返回候选节点信息表，包含 `path`、`partition`、`type`、`source`、`replace`、`remove` 和 `opaque`；路径不存在时返回 `nil`。它只查询当前模块的原始候选快照，不包含规则新增目标。
+
+首次调用时才扫描并缓存快照，同一模块的后续调用和其他脚本共用该快照，但每次返回独立的 Lua table。
 
 例如，根据候选路径排除内容或跳过整个模块：
 
@@ -263,6 +269,12 @@ function load()
     end
 end
 ```
+
+### **文件元数据与路径工具**
+
+API 1 和 API 2 均提供只读文件查询：`exists(path)`、`is_file(path)`、`is_dir(path)`、`is_symlink(path)`、`file_type(path)`、`file_size(path)` 和 `file_mode(path)`。API 2 的相对路径以当前模块目录为基准，API 1 的相对路径以 `moduledir` 为基准；绝对路径必须位于 `moduledir` 下。文件查询使用符号链接元数据，不跟随最终符号链接；中间路径不能穿越符号链接。不存在的文件返回 `false` 或 `nil`，越界及非法路径会报错。
+
+全局 `path` 表提供纯字符串操作：`path.join(...)`、`path.normalize(path)`、`path.basename(path)`、`path.dirname(path)` 和 `path.relative(path, base)`。这些函数不访问文件系统；`normalize()` 会处理 `.` 和 `..`，规则函数仍继续拒绝 `..` 路径。
 
 ### **脚本日志**
 

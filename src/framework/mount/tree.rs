@@ -39,6 +39,7 @@ pub struct Node {
     pub module_path: Option<PathBuf>,
     pub replace: bool,
     pub remove: bool,
+    pub opaque: bool,
     pub skip: bool,
 }
 
@@ -73,6 +74,9 @@ impl Node {
         if self.remove {
             write!(f, " [REMOVE]")?;
         }
+        if self.opaque {
+            write!(f, " [OPAQUE]")?;
+        }
         if self.skip {
             write!(f, " [SKIP]")?;
         }
@@ -104,6 +108,7 @@ impl Node {
             module_path: None,
             replace: false,
             remove: false,
+            opaque: false,
             skip: false,
         }
     }
@@ -118,6 +123,7 @@ pub(super) fn merge_nodes(target: &mut Node, source: Node) {
         target.module_path = source.module_path.clone();
         target.replace = source.replace;
         target.remove = source.remove;
+        target.opaque = source.opaque;
     }
     if source.file_type != NodeFileType::Directory {
         return;
