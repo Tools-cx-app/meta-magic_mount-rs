@@ -537,7 +537,7 @@ fn api2_mountpoints_errors_include_context_and_clean_up_scoped_functions() {
     assert!(message.contains(&path.display().to_string()), "{message}");
     assert!(message.contains("example"), "{message}");
     assert!(
-        message.contains("mountpoints expects no arguments"),
+        message.contains("mountpoints expects a string or filter table"),
         "{message}"
     );
     let script = &hooks.module_scripts["example"][0];
